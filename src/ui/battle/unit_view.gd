@@ -46,8 +46,8 @@ var sprite: Node2D
 var statuses := {}
 var home_facing := 1
 var depth_scale := 1.0
-## Front view (the team big in the foreground): she always faces the camera (no flipping toward
-## targets) and her overhead tag stays hidden (her card on the bottom strip carries HP and energy).
+## The player's team, seen from behind in the foreground: she never flips toward targets and her
+## overhead tag stays hidden (her card on the bottom strip carries HP and energy).
 var lock_facing := false
 var bars_off := false
 ## Hands-on: the heroine in the spotlight (a warm beam behind her, a little brighter) and the foe
@@ -104,7 +104,8 @@ func setup(u: Dictionary, k: float, facing: int, echo: bool, bars_layer: Node2D)
 	home_facing = facing
 	# The player's heroes wear their equipped skin; enemies (campaign echoes) keep the base look.
 	_skin = Game.equipped_skin(hero_id) if side == "ally" else ""
-	sprite = HeroArt.make_sprite(hero_id, _skin)
+	# The squad is seen from behind; the foes face it.
+	sprite = HeroArt.make_back(hero_id, _skin) if side == "ally" else HeroArt.make_sprite(hero_id, _skin, false)
 	sprite.set("holo", false)    # the Legendary foil is for the big portraits, not the battlefield
 	add_child(sprite)
 	sprite.scale = Vector2(k, k)
@@ -154,22 +155,13 @@ func _draw() -> void:
 	if dead:
 		return
 	if spotlit:
-		# A warm beam from above, behind her: soft at the top, brightest at her feet.
+		# A warm pool at her feet (a beam would stand between the player and the foes).
 		var bw := _head_h * 0.62
-		# Three nested beams (wide and faint to narrow and bright) so the edges fall off softly.
-		for k in 3:
-			var wk := 1.0 - k * 0.22
-			var ak := 0.13 + k * 0.07
-			var beam := PackedVector2Array([Vector2(-bw * 0.16 * wk, -_head_h * 1.3), Vector2(bw * 0.16 * wk, -_head_h * 1.3),
-				Vector2(bw * 0.62 * wk, 0), Vector2(-bw * 0.62 * wk, 0)])
-			var cols := PackedColorArray([Color(1.0, 0.86, 0.55, 0.0), Color(1.0, 0.86, 0.55, 0.0),
-				Color(1.0, 0.8, 0.45, ak), Color(1.0, 0.8, 0.45, ak)])
-			draw_polygon(beam, cols)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.24))
 		draw_circle(Vector2.ZERO, bw * 0.62, Color(1.0, 0.82, 0.5, 0.35), true, -1.0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if lock_facing:
-		# Front view: the team stands at the foot of the screen with no ring under her.
+		# The team stands at the foot of the screen with no ring under her.
 		return
 	var k := float(sprite.scale.y) if sprite else 1.0
 	var rx := 62.0 * k * (1.3 if is_boss else 1.0)
@@ -263,6 +255,8 @@ func set_speed(s: float) -> void:
 	var rig: Variant = sprite.get("rig") if sprite else null
 	if rig is Node:
 		(rig as Node).set("speed_scale", s)
+	elif sprite is BackFigure:
+		(sprite as BackFigure).speed_scale = minf(s, 1.5)
 
 
 func attack_anim() -> String:
@@ -364,11 +358,13 @@ func die() -> void:
 	var rp: Variant = sprite.get("rig")
 	var rs := absf((rp as Node2D).get_global_transform().get_scale().y) if rp is Node2D else 0.3
 	# The dots' pitch: 10 screen pixels on a foe, 8 on a heroine, in rig pixels.
+	if sprite is BackFigure:
+		rs = absf(sprite.global_scale.y) * BackFigure.BASE_SCALE
 	_death_cell = (8.0 if side == "ally" else 10.0) / maxf(rs, 0.01)
 	_flip_until = -1.0
 	# The halftone rides the warp mesh's rest pose; a cutout rig (the silhouette fallback) just fades.
 	var data: Variant = (rp as Node).get("rig") if rp is Node else null
-	if not (data is Object and "kind" in data and str(data.get("kind")) == "warp"):
+	if not (sprite is BackFigure) and not (data is Object and "kind" in data and str(data.get("kind")) == "warp"):
 		var ft := create_tween()
 		ft.tween_interval(PROOF_S)
 		ft.tween_property(sprite, "modulate:a", 0.35 if side == "ally" else 0.0, 0.4)

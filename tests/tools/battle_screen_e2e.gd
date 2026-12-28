@@ -62,6 +62,8 @@ func _run() -> void:
 		await create_timer(0.3).timeout
 		_check(_results() - before == 1, "leaving mid-fight reported %d results" % (_results() - before))
 
+	await _by_hand()
+
 	# The Champion: Retreat after a few seconds keeps the damage dealt and returns to the Front.
 	_game.model.state.campaign.cleared = maxi(int(_game.model.state.campaign.cleared), WarRules.UNLOCK_CLEARED)
 	if str(_game.war().side) == "":
@@ -97,6 +99,62 @@ func _run() -> void:
 		printerr("E2E FAIL ", f)
 	print("E2E: %d failures" % _fails.size())
 	quit(1 if _fails.size() > 0 else 0)
+
+
+## The gun in the player's hands: a finger down on a foe fires, letting go is cover and a reload, left
+## alone she fights on by herself; a tap on another heroine's card takes hers. The fight still ends once.
+func _by_hand() -> void:
+	var before := _results()
+	_ui.go("battle", {})
+	await create_timer(2.0).timeout
+	var scr: Node = _ui.current
+	if _ui.current_name != "battle" or str(scr.get("_phase")) != "fight":
+		_check(false, "the by-hand fight did not start")
+		return
+	var sim: BattleSim = scr.get("_sim")
+	var line: Node = scr.get("_line")
+	var foe := ""
+	for u: Dictionary in sim.units:
+		if u.side == "enemy" and u.alive and foe == "":
+			foe = str(u.uid)
+	_check(sim.gunner() == "", "a fight starts on auto")
+	var at: Vector2 = line.call("weak_point", foe)
+	_finger(scr, at, true)
+	await create_timer(0.7).timeout
+	var her := sim.gunner()
+	_check(her != "", "a finger on the field takes a gun")
+	if her != "":
+		_check(int(sim.unit(her).ammo) < int(BattleSim.weapon(str(sim.unit(her).role)).rounds) or int(sim.unit(her).reload) > 0, "holding fires rounds")
+		_check(not sim.in_cover(her), "out of cover while firing")
+		var was: Vector2 = line.get("sight").get("at")
+		var mm := InputEventMouseMotion.new()
+		mm.position = at + Vector2(60, 0)
+		mm.relative = Vector2(60, 0)
+		scr.call("_gui_input", mm)
+		_check((line.get("sight").get("at") as Vector2).x > was.x + 40.0, "a drag moves the sight")
+		_finger(scr, at + Vector2(60, 0), false)
+		await create_timer(0.35).timeout
+		_check(sim.in_cover(her) or sim.gunner() == "", "letting go is cover")
+		await create_timer(2.2).timeout
+		_check(sim.gunner() == "" or str(scr.get("_phase")) != "fight", "left alone she goes back to auto")
+	for uid: String in scr.get("_portraits"):
+		if str(scr.get("_phase")) == "fight" and uid != her and bool(sim.unit(uid).alive) and int(scr.get("_views")[uid].get("energy")) < 1000:
+			scr.call("_on_portrait", uid)
+			_check(sim.gunner() == uid, "a tap on her card takes her gun")
+			break
+	if str(scr.get("_phase")) == "fight":
+		scr.call("_skip")
+	await _wait_result(scr, "by hand")
+	_check(sim.gunner() == "", "the gun is put down at the end")
+	_check(_results() - before == 1, "by-hand battle reported %d results" % (_results() - before))
+
+
+func _finger(scr: Node, at: Vector2, down: bool) -> void:
+	var mb := InputEventMouseButton.new()
+	mb.button_index = MOUSE_BUTTON_LEFT
+	mb.pressed = down
+	mb.position = at
+	scr.call("_gui_input", mb)
 
 
 func _find_text(from: Node, text: String) -> Button:

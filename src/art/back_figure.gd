@@ -29,7 +29,7 @@ var facing := 1
 var is_dead := false
 var rig: Node = null
 var holo := false
-## A painted back view (false: the backlit silhouette made from her front painting).
+## A painted back view (false: her front painting, mirrored and backlit, under the back of her hair).
 var painted := false
 var flash_color := Color(1, 1, 1)
 var flash_peak := 0.65
@@ -37,6 +37,8 @@ var flash_decay := 6.0
 ## Where she looks (-1 the left end of the field .. 1 the right) and whether she is down behind her cover.
 var aim := 0.0
 var ducking := false
+## 0.02 in a hit stop or the photo finish, 1 in play.
+var speed_scale := 1.0
 
 var _body: Node2D
 var _mesh: MeshInstance2D
@@ -98,6 +100,10 @@ func setup(id: String, skin_art: String = "") -> void:
 		(float(_m.x_hip) - float(_m.x_sole)) * IMAGE.x * fx, float(_m.half) * IMAGE.x))
 	_mat.set_shader_parameter("painted", 1.0 if painted else 0.0)
 	_mat.set_shader_parameter("flip", fx)
+	_mat.set_shader_parameter("crown", up.call("top"))
+	_mat.set_shader_parameter("wave_seed", _phase)
+	var hc: Array = _m.get("hair", [0.4, 0.35, 0.4])
+	_mat.set_shader_parameter("hair", Color(float(hc[0]), float(hc[1]), float(hc[2])))
 	_mat.set_shader_parameter("px", Vector2.ONE / IMAGE)
 	_push()
 
@@ -149,7 +155,7 @@ func shoulder(side: float) -> Vector2:
 	var sole := float(_m.sole)
 	var s := (sole - float(_m.shoulder)) * IMAGE.y * (1.0 - 0.24 * _duck)
 	var x := (float(_m.x_head) - float(_m.x_sole)) * IMAGE.x * (1.0 if painted else -1.0) * 0.8
-	return Vector2(x + side * float(_m.half) * IMAGE.x * 1.75, -s) * k + _kick * k
+	return Vector2(x + side * float(_m.half) * IMAGE.x * 2.05, -s * 0.93) * k + _kick * k
 
 
 # ------------------------------------------------------------------ HeroSprite's calls
@@ -228,7 +234,9 @@ func halftone(k: float, col: Color = Color("e9e8e2"), cell: float = 14.0, lift: 
 func _process(delta: float) -> void:
 	if _mat == null:
 		return
-	var dt := minf(delta, 0.05)
+	var dt := minf(delta, 0.05) * speed_scale
+	if dt <= 0.0:
+		return
 	_t += dt
 	var still := not Kit.motion_ok()
 	_duck = lerpf(_duck, 1.0 if ducking or is_dead else 0.0, 1.0 - exp(-dt * 13.0))

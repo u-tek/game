@@ -21,7 +21,7 @@ WANT = {"compress/mode": "1", "compress/lossy_quality": "0.9"}
 
 
 def paintings():
-    """Every hero painting .import path (main art and portraits, any look)."""
+    """Every hero painting .import path (main art and portraits, any look; the battle's back views)."""
     for d, _dirs, files in os.walk(ROOT):
         names = set(files)
         for f in files:
@@ -29,7 +29,7 @@ def paintings():
                 continue
             stem = f[: -len(".png.import")]
             base = stem[: -len("_portrait")] if stem.endswith("_portrait") else stem
-            if base + ".warp.json" in names:
+            if base + ".warp.json" in names or os.path.basename(d) == "back":
                 yield os.path.join(d, f)
 
 

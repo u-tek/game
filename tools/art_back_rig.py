@@ -13,11 +13,12 @@ outline: no hand-placed boxes, no cut-out parts, no hidden areas to repaint, no 
 look needs only its picture and this script.
 
 Which picture: `<hero dir>/back/<name>.png` (the painted back view; tools/comfy/back.py makes them) when it
-exists; otherwise the front painting, shown mirrored as a backlit silhouette (a figure's outline from
-behind is the mirror image of her outline from the front), so every look works before it is painted.
+exists; otherwise the front painting, mirrored (a figure's outline from behind is the mirror image of her
+outline from the front) and backlit, with the back of her hair drawn over her face and chest by the shader
+in the hair colour read here, so every look works before it is painted.
 
 Per look: image, painted (true for a real back view), and in image fractions top (crown of the head), chin,
-shoulder, waist, hip, knee, sole, the spine's x at the head, hip and sole, and half (half her body's width).
+shoulder, waist, hip, knee, sole, the spine's x at the head, hip and sole, half (half her body's width) and hair (the colour of her hair, 0..1).
 """
 import json
 import os
@@ -130,11 +131,37 @@ def from_rig(path, r):
     return r
 
 
+def hair(path, r):
+    """The colour of her hair: beside her face (where hair frames it), without skin tones."""
+    im = np.asarray(Image.open(path).convert("RGBA").resize((W, H), Image.BILINEAR)).astype(np.float32)
+    head = r["chin"] - r["top"]
+    cx, hw = r["x_head"] * W, head * H * 0.5
+    y0, y1 = int((r["top"] + 0.22 * head) * H), int((r["chin"] + 0.1 * head) * H)
+    ys, xs = np.mgrid[max(y0, 0):max(y1, y0 + 2), 0:W]
+    dx = np.abs(xs - cx)
+    px = im[ys, xs]
+    ok = (px[..., 3] > 200) & (dx > hw * 0.42) & (dx < hw * 1.0)
+    c = px[ok][:, :3]
+    if len(c) < 12:
+        return [0.3, 0.27, 0.32]
+    # Skin: warm, light and only half saturated. Hair can be as warm, so skin only goes if enough is left.
+    mx, mn = c.max(1), c.min(1)
+    sat = (mx - mn) / np.maximum(mx, 1)
+    skin = (c[:, 0] > c[:, 1]) & (c[:, 1] > c[:, 2]) & (mx > 185) & (sat > 0.1) & (sat < 0.48)
+    if (~skin).sum() > len(c) * 0.25:
+        c = c[~skin]
+    # The middle of the brighter half: strands in light, not the shadows between them.
+    l = c.mean(1)
+    c = c[l >= np.median(l)]
+    return [round(float(v) / 255.0, 3) for v in np.median(c, 0)]
+
+
 def one(job):
     key, path, painted = job
     r = landmarks(path)
     if not painted:
         r = from_rig(path, r)
+        r["hair"] = hair(path, r)
     r["image"] = os.path.relpath(path, ROOT).replace(os.sep, "/")
     r["painted"] = painted
     return key, r

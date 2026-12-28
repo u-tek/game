@@ -194,10 +194,12 @@ static func body_points(hero_id: String, skin_id: String = "") -> Dictionary:
 	return out
 
 
-## Animated battle/stage sprite (HeroSprite: feet at origin, battle size at scale 1).
-static func make_sprite(hero_id: String, skin_id: String = "") -> Node2D:
+## Animated battle/stage sprite (HeroSprite: feet at origin, battle size at scale 1). layered = false
+## keeps her plain painting where she has a layered rig (the battle: its cut parts drift apart in a swing).
+static func make_sprite(hero_id: String, skin_id: String = "", layered: bool = true) -> Node2D:
 	var s := HeroSprite.new()
-	s.setup(hero_id, _built_art(hero_id, skin_id))
+	var art := _built_art(hero_id, skin_id)
+	s.setup(hero_id, "" if art == LIVE and not layered else art)
 	return s
 
 

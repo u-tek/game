@@ -705,6 +705,24 @@ class TestBible(unittest.TestCase):
                     self.assertTrue(prompts.tag_weights(BIBLE["heroes"][hid]["footwear"]).keys()
                                     <= prompts.tag_weights(fb).keys(), hid)
 
+    def test_back_views_show_no_face_and_no_weapon(self):
+        fam = BIBLE["families"]["moss"]
+        for hid, h in BIBLE["heroes"].items():
+            pr = prompts.full_body(BIBLE, hid, "moss", pose="back")
+            self.assertEqual(prompts.check(BIBLE, hid, pr["positive"], pr["negative"]), [], hid)
+            self.assertIn("from behind", pr["positive"], hid)
+            self.assertIn(prompts.plain_tags(h["hair"]), pr["positive"], hid)
+            self.assertIn("looking back", pr["negative"], hid)
+            nat = prompts.back_natural(h["natural"])
+            self.assertGreater(len(nat.split()), 25, (hid, nat))
+            for w in ("eyes", "smile", "gaze", "scythe", "shield", "glaive", "sword", "sickles", "lance", "staff"):
+                self.assertFalse(prompts._has_term(nat, w), (hid, w, nat))
+        self.assertNotIn("gaze", fam["style_back_natural"])
+        with self.assertRaises(prompts.PromptError):
+            prompts.full_body(BIBLE, "uriela", "illustrious", pose="back")     # sentences only
+        with self.assertRaises(prompts.PromptError):
+            prompts.full_body(BIBLE, "uriela", "moss", skin="uriela_%s" % "x", pose="back")
+
     def test_skins_compose_and_keep_identity(self):
         game_skins = {s["id"]: s for s in json.load(open(os.path.join(ROOT, "data", "skins.json"), encoding="utf-8"))["skins"]}
         for sid, s in BIBLE["skins"].items():

@@ -34,7 +34,7 @@ def hero_dir(hero_id, dry_run=False):
     return os.path.join(comfy.dryrun_dir() if dry_run else comfy.art_src(), hero_id)
 
 
-def art_target(bible, hero_id, skin=None, dry_run=False, adult=False):
+def art_target(bible, hero_id, skin=None, dry_run=False, adult=False, pose=None):
     """Where one piece of hero art is worked on: the hero's base art, or one of her skins.
     Base: art_src/<id>/ with final/<id>.png etc. Skin (a bible "skins" id, or its short name after
     "<id>_"): art_src/<id>/skins/<art>/ with final/<art>.png etc., the names the game reads from
@@ -47,6 +47,10 @@ def art_target(bible, hero_id, skin=None, dry_run=False, adult=False):
     if h is None:
         raise PipelineError("unknown hero %r" % hero_id)
     hdir = hero_dir(hero_id, dry_run)
+    if pose == "back" and not skin and not adult:
+        # Her figure from behind for the battle (back.py): its own folder and seeds, never a master.
+        return {"hero": hero_id, "skin": None, "art": "", "dir": os.path.join(hdir, "back"), "name": hero_id,
+                "job": hero_id + "/back", "label": hero_id + " (from behind)", "seed_base": int(h["seed_base"]) + 7000, "adult": False}
     off = 5000 if adult else 0
     if not skin:
         return {"hero": hero_id, "skin": None, "art": "", "dir": os.path.join(hdir, "adult") if adult else hdir,

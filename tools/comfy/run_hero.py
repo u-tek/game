@@ -81,7 +81,8 @@ def main(argv=None):
     ap.add_argument("--extra-tags", default="", help="extra positive tags for this run (checked by the content rules)")
     ap.add_argument("--pose", choices=list(prompts.POSES),
                     help="rig: the hero's rig-ready pose (bible 'rig' block) for the layered rig; finalize and "
-                         "variants follow the candidate's pose", default=None)
+                         "variants follow the candidate's pose. back: seen from behind for the battle, into "
+                         "art_src/<id>/back/ (tools/comfy/back.py runs and installs these)", default=None)
     ap.add_argument("--ref", help="reference image for IPAdapter (used only if the server has ComfyUI_IPAdapter_plus)")
     ap.add_argument("--ref-weight", type=float, default=0.7)
     ap.add_argument("--controlnet", help="ControlNet model name (core ControlNetLoader)")
@@ -100,7 +101,7 @@ def main(argv=None):
         bible = prompts.load_bible()
         if a.hero not in bible["heroes"]:
             raise P.PipelineError("unknown hero %r. Heroes: %s" % (a.hero, ", ".join(bible["heroes"])))
-        t = P.art_target(bible, a.hero, a.skin, a.dry_run, adult=a.adult)
+        t = P.art_target(bible, a.hero, a.skin, a.dry_run, adult=a.adult, pose=a.pose)
         a.skin = t["skin"]
         client = P.make_client(a)
         s, disc, oi = P.resolve_settings(bible, a, client, a.hero)

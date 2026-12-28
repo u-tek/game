@@ -4,8 +4,8 @@ shader_type canvas_item;
 // breathes, leans to her aim, ducks behind her cover, takes the gun's kick, and whatever stands away
 // from her spine (wings, long hair, cloth, a staff) trails after her.
 // A painted back view is shown as painted, with the field's light on its edges. Without one (painted
-// = 0) her front painting is a backlit silhouette: ink, a breath of her own colours with no detail, and
-// the light round her outline.
+// = 0) her front painting stands in, mirrored and backlit: her clothes, legs and wings in shadow, and the
+// back of her hair, drawn here in her own hair colour, falling over what faces the other way.
 #include "res://src/art/rig/rig_tint.gdshaderinc"
 
 uniform vec4 y_a;                       // heights over the soles: chin, shoulder, waist, hip
@@ -21,8 +21,10 @@ uniform float clock = 0.0;
 uniform float painted = 0.0;
 uniform float flip = 1.0;               // -1 when the picture is mirrored
 uniform vec2 px;                        // one rig pixel in UV
-uniform float rim_px = 8.0;
-uniform vec4 ink : source_color = vec4(0.055, 0.05, 0.075, 1.0);
+uniform float wave_seed = 0.0;
+uniform float rim_px = 9.0;
+uniform vec4 hair : source_color = vec4(0.4, 0.35, 0.4, 1.0);
+uniform float crown = 1700.0;           // the top of her head over the soles
 uniform vec4 rim : source_color = vec4(1.0, 0.66, 0.6, 1.0);
 uniform vec4 gun_light : source_color = vec4(1.0, 0.8, 0.5, 1.0);
 uniform float gun_flash = 0.0;          // 0..1: the muzzle lighting her
@@ -79,33 +81,67 @@ void vertex() {
 	VERTEX = p;
 }
 
-float edge(sampler2D tex, vec2 uv, vec2 dir) {
-	float a = textureLod(tex, uv + dir * px * rim_px, 1.0).a;
-	float b = textureLod(tex, uv + dir * px * rim_px * 2.4, 2.0).a;
-	return 1.0 - (a * 0.62 + b * 0.38);
+// How bare the picture is just off this point that way. A macro: Godot 4.5's compiler logs an error when
+// the built-in TEXTURE is handed to a function.
+#define EDGE(dir) (1.0 - (textureLod(TEXTURE, UV + (dir) * px * rim_px, 0.8).a * 0.7 + textureLod(TEXTURE, UV + (dir) * px * rim_px * 2.6, 1.4).a * 0.3))
+
+// The back of her hair at p (rig px): how much of it covers here (x), its strands' light (y), and how far
+// down it is (z, 0 at the crown .. 1 at the tips).
+vec3 back_hair(vec2 p) {
+	float h = -p.y;
+	float chin = y_a.x;
+	float shoulder = y_a.y;
+	float head = crown - chin;
+	// It falls to the small of her back.
+	float end = mix(y_a.z, y_a.w, 0.62);
+	float down = clamp((crown - h) / (crown - end), 0.0, 1.0);
+	float d = p.x - mix(y_b.y, y_b.z, smoothstep(0.35, 1.0, down) * 0.8);
+	// It hangs loose: it lags as she moves, and it has a wave of its own (each heroine's is different).
+	d -= trail.x * 0.8 * down * down + breath.y * 7.0 * down * down;
+	d += sin(down * 8.5 + wave_seed) * head * 0.035 * smoothstep(0.25, 0.7, down);
+	float u = d / head;
+	float gather = mix(0.62, 1.0, smoothstep(0.0, 0.45, down)) * mix(1.0, 0.6, smoothstep(0.6, 1.0, down));
+	float su = u / gather + sin(down * 6.0 + wave_seed + u * 3.0) * 0.03;
+	float strand = halo_noise(vec2(su * 30.0 + wave_seed, down * 2.6)) * 0.55 + halo_noise(vec2(su * 74.0, down * 5.0)) * 0.45;
+	float lock = halo_noise(vec2(su * 8.0 + 9.0 + wave_seed, down * 1.6));
+	// Her head is round; from there it widens over her shoulders and tapers to the tips.
+	float over = max((h - (chin + head * 0.42)) / (head * 0.5), 0.0);
+	float w = mix(max(y_b.w * 1.02, head * 0.5), head * 0.47, smoothstep(shoulder, chin + head * 0.5, h));
+	w *= sqrt(max(1.0 - over * over, 0.0));
+	w *= mix(1.0, 0.42, pow(smoothstep(0.5, 1.0, down), 1.4));
+	float side = 1.0 - smoothstep(w - head * 0.03, w + head * 0.015, abs(d) + (lock - 0.5) * head * 0.17 * smoothstep(0.2, 0.6, down));
+	float tip = 1.0 - smoothstep(0.90, 0.95, (crown - h) / (crown - end) + (lock - 0.5) * 0.24 + (strand - 0.5) * 0.10);
+	// It grows out of the painting's own hair (or hat) above the forehead.
+	float root = 1.0 - smoothstep(chin + head * 0.70, chin + head * 0.86, h + abs(d) * 0.25);
+	float gloss = exp(-pow((h - (chin + head * (0.52 - 0.5 * u * u + 0.05 * (lock - 0.5)))) / (head * 0.09), 2.0));
+	float light = 0.34 + 0.52 * strand + 0.55 * (lock - 0.4) + gloss * (0.15 + 0.75 * strand);
+	light *= 1.0 - 0.45 * smoothstep(0.35, 1.0, abs(d) / max(w, 1.0));
+	return vec3(side * tip * root, max(light, 0.08), down);
 }
 
 void fragment() {
 	vec4 tex = texture(TEXTURE, UV);
 	// The field's light comes from in front of her, over her head: the top edges take it full, the sides half.
-	float top = edge(TEXTURE, UV, vec2(0.0, -1.0));
-	float lft = edge(TEXTURE, UV, vec2(-flip, -0.35));
-	float rgt = edge(TEXTURE, UV, vec2(flip, -0.35));
+	float top = EDGE(vec2(0.0, -1.0));
+	float lft = EDGE(vec2(-flip, -0.35));
+	float rgt = EDGE(vec2(flip, -0.35));
 	float low_fade = mix(0.35, 1.0, smoothstep(0.05, 0.7, v_h));
-	float line = clamp(max(top, 0.8 * max(lft, rgt)), 0.0, 1.0) * low_fade;
+	float line = clamp(max(top, 0.85 * max(lft, rgt)), 0.0, 1.0) * low_fade;
 	float lit = (gun_side > 0.0 ? rgt : lft) * gun_flash;
-	vec3 c;
+	vec3 c = tex.rgb;
 	if (painted > 0.5) {
-		c = tex.rgb * (0.86 + 0.14 * smoothstep(0.0, 0.8, v_h));
-		c = mix(c, c * 0.55 + rim.rgb * 0.6, line * 0.55);
-		c += gun_light.rgb * (lit * 0.55 + gun_flash * 0.05);
+		c *= 0.86 + 0.14 * smoothstep(0.0, 0.8, v_h);
 	} else {
-		// Her colours from a mip so coarse that only regions are left (her hair, a coat), never a face.
-		vec4 soft = textureLod(TEXTURE, UV, 5.0);
-		vec3 own = soft.rgb / max(soft.a, 0.35);
-		c = ink.rgb + own * mix(0.05, 0.16, smoothstep(0.1, 0.9, v_h));
-		c = mix(c, rim.rgb * (0.55 + 0.45 * own), line);
-		c += gun_light.rgb * (lit * 0.9 + gun_flash * 0.06);
+		vec3 hb = back_hair(part_pos);
+		// In shadow, deepest down the middle of her: the light is in front of her.
+		vec2 mid = vec2((part_pos.x - y_b.z) / (y_b.w * 1.5), (-part_pos.y - y_a.w) / (y_a.z - y_b.x) * 1.5);
+		vec3 sh = mix(vec3(0.05, 0.045, 0.075), vec3(0.54, 0.53, 0.64), smoothstep(0.0, 1.05, v_h));
+		sh *= 1.0 - 0.72 * exp(-dot(mid, mid));
+		c = mix(c * c * 0.4 + c * 0.45, c, 0.25) * sh;
+		vec3 hc = hair.rgb * hb.y * mix(vec3(0.74, 0.72, 0.78), vec3(0.36, 0.34, 0.42), hb.z);
+		c = mix(c, hc, hb.x);
 	}
+	c = mix(c, c * 0.4 + rim.rgb * 0.75, line * (painted > 0.5 ? 0.55 : 0.85));
+	c += gun_light.rgb * (lit * 0.8 + gun_flash * 0.05);
 	COLOR = halo_tint(vec4(c, tex.a), v_mod);
 }

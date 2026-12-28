@@ -288,17 +288,56 @@ SKIN_FIELDS = ("outfit", "footwear", "accessories", "weapon", "pose", "expressio
 
 
 RIG_FIELDS = ("natural", "eyes", "default_eyes", "expression", "pose")
-POSES = ("rig",)
+POSES = ("rig", "back")
+# What her front description says that a view from behind can't show, or that the floating guns replace
+# (docs/dev/combat-v2.md): clauses about her face and gaze, and whatever she holds or does with her hands.
+_FRONT_ONLY = re.compile(r"\b(eye|eyes|eyed|half-lidded|gaze|stare|glance|look|smile|smiling|grin|smirk|wink|lips?|mouth|tongue|teeth|tusks|"
+                         r"fangs?|blush\w*|lipstick|eyeliner|eyeshadow|makeup|gems|viewer|expression|cleavage|navel|sternum|plunging|holds?|holding|"
+                         r"held|raises?|raised|raising|lifts?|grips?|gripping|resting|leans?|hands?|fists?|fingers?|thumb|arm|wrists?|forearm|"
+                         r"cocked|points?|pointed|swings?|twirls?|cradled?|carries|wields?|stance|pose|chin|chest out|feet|foot|leg forward|"
+                         r"head tilted|shaking|drawing|allure|alluring|melancholic|stoic|sorrow|calm|lazy|planted)\b", re.I)
+_ARMS = re.compile(r"\b(mic|microphone|tuning-fork|lance|sword|greatsword|glaive|scythe|shield|syringe|scepter|sickles?|katars?|daggers?|"
+                   r"staff|hoop|odachi|scabbard|anchor|poleaxe|stop sign|spray can|rifle|nozzle|guitar|estoc|shaker|parasol|lantern|lamp|lyre|"
+                   r"censer|wand|watering can|crystal ball|vinyl record|deck|under one)\b", re.I)
+
+
+def back_natural(natural):
+    """Her description for a view from behind: who she is ("A tall adult ...:") stays whole; of the clauses
+    after it, those about her face, her front, her hands and what they carry are dropped."""
+    out = []
+    natural = re.sub(r"\s*\(([^()]*)\)", r", \1", natural or "")      # asides are clauses like the others
+    for sentence in re.split(r"(?<=[.!?])\s+", natural.strip()):
+        lead, colon, rest = sentence.rstrip(".!?").partition(": ")
+        if not colon:
+            lead, rest = "", sentence.rstrip(".!?")
+        keep = []
+        for clause in rest.split(";"):
+            bits = [b.strip() for b in clause.split(", ") if b.strip()]
+            good = [b for b in bits if not _FRONT_ONLY.search(b) and not _ARMS.search(b)]
+            if len(good) < len(bits):       # "a slow, knowing smile" must not leave "a slow" behind
+                good = [b for b in good if len(b.split()) > 2 or re.search(r"(wings?|tail|horns?|boots|heels|hair|thong-cut|highleg)$", b)]
+            if good:
+                keep.append(re.sub(r"^and\s+", "", ", ".join(good)))
+        body = "; ".join(keep)
+        text = (lead + ": " + body if lead and body else lead or body).strip()
+        if text:
+            out.append(text[0].upper() + text[1:] + ".")
+    return " ".join(out)
 
 
 def hero_view(bible, hero_id, adult=False, pose=None):
     """The hero's prompt fields; adult=True applies her "adult" block (the nude base look) and
     requires it to exist. pose="rig" applies her "rig" block: the rig-ready pose for the layered rig
-    (front view, limbs and props clear of the body, eyes open for the blink frames)."""
+    (front view, limbs and props clear of the body, eyes open for the blink frames). pose="back": the same
+    heroine from behind for the battle, empty-handed (back_natural)."""
     h = _hero(bible, hero_id)
     if pose:
         if pose not in POSES:
             raise KeyError("unknown pose %r (known: %s)" % (pose, ", ".join(POSES)))
+    if pose == "back":
+        h = dict(h, natural=back_natural(h["natural"]), default_eyes="closed", expression="", weapon="",
+                 pose="standing, from behind")
+    elif pose:
         rv = h.get("rig")
         if not isinstance(rv, dict) or not rv.get("natural"):
             raise KeyError("hero %r has no 'rig' block in the bible (a rig-ready natural, eyes, pose)" % hero_id)
@@ -528,6 +567,12 @@ def _sentence_full_body(bible, fam, h, hero_id, bg, extra_tags, adult, pose=None
     subj = _sentence_subject(bible, h, adult)
     composition = fam.get("composition_rig_natural" if pose == "rig" else "composition_natural", "")
     style = fam.get("style_natural", "")
+    if pose == "back":
+        parts = ["%s, full body, from behind." % subj, fam.get("style_back_natural", ""), fam.get("composition_back_natural", ""),
+                 _who(_age_fam(fam, adult), h), "Her hair: %s." % plain_tags(h["hair"]),
+                 _prose(plain_tags(extra_tags)) if extra_tags else "",
+                 bg.get("natural") or "Plain flat background, no scenery."]
+        return " ".join(p.strip() for p in parts if p and p.strip())
     if pose == "rig" and fam.get("pin_up_natural"):
         # the rig pose stands upright and symmetrical: an arched pin-up would bend the body the rig has to bend
         style = style.replace(fam["pin_up_natural"], "standing tall with her chest out, showing off her whole body.")
@@ -579,7 +624,8 @@ def full_body(bible, hero_id, family, background_key=None, extra_tags="", skin=N
     skin: a skin id from the bible's "skins" (skin_view) for that skin's outfit, pose and props.
     adult=True: the EroLabs nude set -- the skin's "adult" outfit block, content_rules_adult, the
     relaxed subject line and the nsfw rating (see docs/dev/skins.md).
-    pose="rig": the hero's rig-ready pose (hero_view) for the layered rig; base look only."""
+    pose="rig": the hero's rig-ready pose (hero_view) for the layered rig; pose="back": her figure from
+    behind for the battle (sentence families only); base look only."""
     if skin and pose:
         raise PromptError("pose %r is for the base look, not a skin" % pose)
     h = skin_view(bible, hero_id, skin, adult=adult) if skin else hero_view(bible, hero_id, adult=adult, pose=pose)
@@ -587,9 +633,12 @@ def full_body(bible, hero_id, family, background_key=None, extra_tags="", skin=N
     if skin and h.get("background") and not background_key:
         background_key = h["background"]
     _, bg = background(bible, hero_id, background_key)
+    if pose == "back" and not (sentence_mode(fam) and fam.get("composition_back_natural")):
+        raise PromptError("the back pose needs the main model (family %r has no composition_back_natural)" % family)
     if sentence_mode(fam):
         positive = _sentence_full_body(bible, fam, h, hero_id, bg, extra_tags, adult, pose=pose)
-        return _finish(bible, hero_id, positive, _sentence_negative(bible, fam, h, adult=adult), adult=adult)
+        neg = _sentence_negative(bible, fam, h, extra=fam.get("back_negative", "") if pose == "back" else "", adult=adult)
+        return _finish(bible, hero_id, positive, neg, adult=adult)
     eyes = "" if h.get("default_eyes") == "closed" else h["eyes"]
     body = join_tags(_subject(bible, h, adult), h.get("adult_face", ""), bible["composition"]["tags"], h["body"], h["hair"],
                      eyes, h["expression"],

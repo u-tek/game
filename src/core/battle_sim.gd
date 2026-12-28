@@ -284,6 +284,12 @@ func chorus_left() -> int:
 	return maxi(0, _chorus_t - t_ms)
 
 
+## Battle time until a unit's next basic attack (ms), for the view's wind-ups. A stun or an ultimate
+## in between can still move it.
+func next_attack(uid: String) -> int:
+	return _timers[int(_by_uid[uid].idx)] if _by_uid.has(uid) else 0
+
+
 ## True while an enemy is about to cast: weak point hits can break it.
 func can_break(uid: String) -> bool:
 	var u: Dictionary = _by_uid.get(uid, {})

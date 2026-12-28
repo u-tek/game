@@ -16,20 +16,19 @@ extends Control
 ## readout tags over the units, the allies as framed print cards on the bottom strip; the results
 ## are risograph posters (battle_result.gd).
 ##
-## Front view (combat v1, the war version; docs/dev/combat-v1.md): the team stands big in the
-## foreground, facing the camera, along a line wider than the screen; the camera glides along it to
-## whoever is acting (a sideways swipe on the field looks along the line; the camera follows the
-## fight again a moment later; a tap on a heroine puts her in the spotlight, a tap on a foe marks it:
-## BattleSim.set_spotlight / set_mark). The foes stand smaller in the mid-ground and drift a little with the
-## camera. Over them the souls crowd (src/ui/battle/souls_crowd.gd) turns gold or red as the fight
-## swings; the winner takes it. The team's overhead tags stay hidden: their cards on the
-## bottom strip carry HP and energy.
+## Back view (combat v2; docs/dev/combat-v2.md): the squad stands behind cover along the foot of the
+## screen, seen from behind, each with a gun floating at her shoulder; the foes stand up-field and move.
+## Untouched it plays by itself in a wide shot. Holding the field takes the lead heroine's gun and the
+## camera pushes in on her: drag to aim, let go to take cover and reload; a tap on a heroine or her card
+## takes hers, a tap on a foe marks it. src/ui/battle/gunline.gd does all of that; this screen passes it
+## the touches and the events. Over the foes the souls crowd (src/ui/battle/souls_crowd.gd) turns gold or
+## red as the fight swings; the winner takes it. The team's overhead tags stay hidden: their cards on
+## the bottom strip carry HP and energy.
 ##
-## The BattleSim runs a little ahead of what the player sees (SIM_LEAD_MS of battle time).
-## Every event is scheduled on a display clock so animations line up with their results:
-## an attack starts its swing early enough that the impact frame lands exactly when its
-## damage shows, ranged attacks launch a bolt that arrives on time, and an ultimate holds
-## the clock for a short cinematic (dim, portrait sweep, skill name, shake) while the
+## The BattleSim runs a moment ahead of what the player sees (LEAD_S): just the flight of a shot, so
+## a round leaves the instant the rules have it and its damage shows when it lands. Every event is
+## scheduled on a display clock; a foe's wind-up starts early from the sim's own timers (Gunline). An
+## ultimate holds the clock for a short cinematic (dim, portrait sweep, skill name, shake) while the
 ## caster winds up. Battle speed (1x/2x/4x) scales the display clock and the rigs.
 ## Game.complete_stage (or complete_tower) is called exactly once per battle: on the result, on
 ## Retreat, or (as a defeat) if the player leaves mid-fight.
@@ -46,6 +45,7 @@ const SoulsCrowd := preload("res://src/ui/battle/souls_crowd.gd")
 const AllyPortrait := preload("res://src/ui/battle/ally_portrait.gd")
 const BattleResult := preload("res://src/ui/battle/battle_result.gd")
 const RivalResult := preload("res://src/ui/rival/rival_result.gd")
+const Gunline := preload("res://src/ui/battle/gunline.gd")
 const StageInfo := preload("res://src/ui/battle/stage_info.gd")
 const BP := preload("res://src/ui/v4/battle/battle_print.gd")
 const PK := preload("res://src/ui/v4/poster_kit.gd")
@@ -53,14 +53,8 @@ const HPK := preload("res://src/ui/v4/hero_poster_kit.gd")
 const HUD := preload("res://src/ui/components/hud.gd")
 const Plate := preload("res://src/ui/components/plate.gd")
 
-const TICK_MS := 100
-## How far (battle ms) the sim runs ahead of the display clock. Must exceed the longest lead.
-const SIM_LEAD_MS := 760.0
-## Battle ms from the start of each attack animation to its impact frame (fallbacks when
-## a rig's animation has no "hit" / "release" event; UnitView reads the real timing).
-const HIT_LEAD := {"attack_melee": 330.0, "attack_thrust": 320.0, "attack_ranged": 400.0}
-## Bolt flight time (battle ms) for ranged attacks; the bolt leaves at the release frame.
-const BOLT_MS := 240.0
+## How far (real seconds) the sim runs ahead of the display clock: a shot's flight.
+const LEAD_S := 0.13
 ## Impact frame of the shared "ultimate" animation (seconds at speed 1).
 const ULT_HIT_S := 0.98
 ## The top strip (below the safe area), the boss band and the bottom strip (above the safe area).
@@ -71,21 +65,10 @@ const BOTTOM_H := 196.0
 const PORTRAIT_W := 120.0
 const END_DELAY := 1.4
 const INTRO_TIME := 1.25
-const FRONT_X := [0.31, 0.69]
-const BACK_X := [0.16, 0.5, 0.84]
-## Front view: a front-row heroine's height (share of the field), the spacing along the team's line
-## (share of the screen width) and the slots left to right along it (the front pair near the middle).
-const ALLY_H := 0.6
-const ALLY_PITCH := 0.5
-const LINE_ORDER := [2, 0, 3, 1, 4]
-## A front-row foe's height (share of the field); how much the foes move with the camera.
-const FOE_H := 0.24
-const FOE_PARALLAX := 0.28
-## The camera: glide rate (1/s), how long a focus holds before another may take it, and how long a
-## swipe keeps it where the player left it (seconds).
-const CAM_RATE := 3.0
-const CAM_HOLD := 0.9
-const SWIPE_HOLD := 2.6
+## A press that ends this soon (seconds) without moving is a tap.
+const TAP_S := 0.2
+## The light on the squad's outlines, by the chapter's place (heaven, hell, the borderland).
+const RIMS := [Color(1.0, 0.86, 0.66), Color(1.0, 0.56, 0.4), Color(0.78, 0.7, 1.0)]
 ## Status words, set as chips by the Galley: [word, debuff].
 const STATUS_TEXT := {
 	"stun": ["STUNNED", true], "burn": ["BURN", true], "regen": ["REGEN", false], "taunt": ["TAUNT", false],
@@ -133,6 +116,7 @@ var _galley: Control
 ## The hits' governor (HitPlan) and the last heal and tick sounds (real ms).
 var _hit_gov := HitPlan.new_gov()
 var _heal_snd_at := -1000
+var _round_take_at := -1000
 var _tick_snd_at := -1000
 ## The heroine the camera follows (her blows are the big ones) and the foe she last hit.
 var _focus_uid := ""
@@ -157,17 +141,16 @@ var _boss_band: Control
 var _force_result := ""
 var _dim_target := 0.0
 var _manual_hint: Control
-## Front view: each unit's spot (allies: x along the team's line, foes: x on screen; y on screen),
-## the camera (x along the line) and its goal, the focus hold, the swipe.
-var _home: Dictionary = {}
-var _cam_x := 0.0
-var _cam_goal := 0.0
-var _cam_lock_until := 0.0
-var _swipe_until := 0.0
-var _drag_from := Vector2.INF
-var _drag_cam := 0.0
+## The squad's line, the guns, the sight and the camera (src/ui/battle/gunline.gd).
+var _line: Node
+var _backdrop: Control
+## The touch on the field: where and when (real seconds) it came down, and whether it has moved.
+var _press_at := Vector2.INF
+var _press_t := 0.0
 var _dragged := false
-## The hint for the hands-on taps (shown once per player, then remembered in the settings).
+## Full Chorus runs until (display ms).
+var _chorus_until := -1.0
+## The hint for the hands-on play (shown until the player has fired once, then remembered).
 var _tap_hint: Control
 var _souls: Node2D
 var _souls_won := -1
@@ -263,6 +246,10 @@ func setup(params: Dictionary) -> void:
 	_build()
 	_layout_units()
 	_start_intro()
+	# Screenshots and clips (debug, throwaway save): hand_demo = true plays the lead heroine's gun by
+	# itself (the sight chases weak points, with a breath in cover now and then).
+	if _debug_params_ok() and bool(params.get("hand_demo", false)):
+		_hand_demo()
 	# Screenshots: jump to the result (params skip = true, or a forced result).
 	if bool(params.get("skip", false)) or _force_result != "":
 		get_tree().create_timer(0.4).timeout.connect(_skip)
@@ -389,6 +376,7 @@ func _build() -> void:
 	bd.floor_shade = 0.0
 	bd.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	_world.add_child(bd)
+	_backdrop = bd
 	# Horizon and battle ring follow the field layout.
 	var f := _field_rect()
 	bd.horizon = clampf((f.position.y + f.size.y * 0.12) / maxf(size.y, 1.0), 0.12, 0.4) if size.y > 0.0 else 0.22
@@ -446,6 +434,12 @@ func _build() -> void:
 		if spr and spr.has_signal("vfx_requested"):
 			spr.connect("vfx_requested", _on_vfx.bind(v))
 
+	_line = Gunline.new()
+	add_child(_line)
+	_line.set("champion", _mode == "champion")
+	_line.set("rim", RIMS[posmod(int(_stage.get("chapter", 0)), 3)])
+	_line.call("build", self, _sim, _views, _units, _fx)
+	add_child(_line.get("sight"))
 	_build_hud()
 	_build_bottom()
 	_overlay = Control.new()
@@ -477,85 +471,29 @@ func _layout_units() -> void:
 	if _units == null or size.y <= 0.0:
 		return
 	var f := _field_rect()
-	var w := f.size.x
-	var pitch := w * ALLY_PITCH
 	for uid: String in _views:
 		var v: Node2D = _views[uid]
-		var side: String = v.get("side")
-		var slot: int = v.get("slot")
-		var back := slot >= 2
-		var sprite: Node2D = v.get("sprite")
-		var boss: bool = v.get("is_boss")
-		var base_h := float(sprite.call("get_height")) / maxf(absf(sprite.scale.y), 0.001)
-		var k := 1.0
-		if side == "ally":
-			# The team: big, feet on the bottom strip, the back row a little smaller and higher.
-			k = f.size.y * ALLY_H * (0.9 if back else 1.0) / maxf(base_h, 1.0)
-			var li := maxi(LINE_ORDER.find(slot), 0)
-			_home[uid] = Vector2(li * pitch, f.end.y - (f.size.y * 0.04 if back else 0.0) - 2.0)
-			v.set("depth_scale", 1.04 if back else 1.1)
+		if str(v.get("side")) == "ally":
 			v.set("lock_facing", true)
-			v.queue_redraw()
 			v.set("bars_off", true)
 			v.call("bars_visible", false)
-		else:
-			# The foes: smaller, in the mid-ground; bosses 30% bigger with the crown on screen. The
-			# war's Champion towers over the field, centred behind the team.
-			k = f.size.y * FOE_H * (0.86 if back else 1.0) * (1.3 if boss else 1.0) / maxf(base_h, 1.0)
-			var x := w * (float(BACK_X[clampi(slot - 2, 0, 2)]) if back else float(FRONT_X[clampi(slot, 0, 1)]))
-			var y := f.position.y + f.size.y * (0.36 if back else 0.45)
-			if _mode == "champion":
-				k = f.size.y * 0.62 / maxf(base_h, 1.0)
-				x = w * 0.5
-				y = f.position.y + f.size.y * 0.66
-			if boss:
-				y = maxf(y, f.position.y + base_h * k + 40.0)
-			_home[uid] = Vector2(x, y)
-			v.set("depth_scale", 0.86 if back else 0.95)
-		sprite.scale = Vector2(k, k)
-		v.set("_head_h", float(sprite.call("get_height")))
+			v.queue_redraw()
+	_line.call("layout", f)
 	if _souls:
 		_souls.call("setup", f)
-	_cam_x = _clamp_cam(pitch * 2.0)
-	_cam_goal = _cam_x
-	_place_units()
+	_focus_uid = str(_line.get("lead"))
+	_slide_backdrop()
 	_layout_order()
 
 
-## The camera's range along the team's line: two heroines always fill the view.
-func _clamp_cam(x: float) -> float:
-	var pitch := _width() * ALLY_PITCH
-	return clampf(x, pitch * 0.5, pitch * 3.5)
-
-
-## Puts every unit at its spot for the camera: the team slides along its line, the foes drift a
-## little the other way (parallax).
-func _place_units() -> void:
-	var w := _width()
-	var mid := w * ALLY_PITCH * 2.0
-	for uid: String in _views:
-		var v: Node2D = _views[uid]
-		if not _home.has(uid):
-			continue
-		var h: Vector2 = _home[uid]
-		if str(v.get("side")) == "ally":
-			v.position = Vector2(w * 0.5 + h.x - _cam_x, h.y)
-		else:
-			v.position = Vector2(h.x - (_cam_x - mid) * FOE_PARALLAX, h.y)
-
-
-## Points the camera at an ally (by uid): her spot on the line. Ignored while a recent focus or a
-## swipe holds it, unless forced (ultimates).
-func _focus(uid: String, force: bool = false) -> void:
-	var v: Node2D = _views.get(uid)
-	if v == null or str(v.get("side")) != "ally" or v.get("dead") or not _home.has(uid):
+## The painted place behind them slides and grows a little with the camera.
+func _slide_backdrop() -> void:
+	if _backdrop == null:
 		return
-	var now := Time.get_ticks_msec() / 1000.0
-	if now < _swipe_until or (not force and now < _cam_lock_until):
-		return
-	_cam_goal = _clamp_cam((_home[uid] as Vector2).x)
-	_cam_lock_until = now + CAM_HOLD
-	_focus_uid = uid
+	var b: Array = _line.call("backdrop")
+	_backdrop.pivot_offset = Vector2(size.x * 0.5, size.y * 0.35)
+	_backdrop.scale = Vector2.ONE * float(b[1])
+	_backdrop.position.x = float(b[0])
 
 
 ## The player's share of the souls: how much more of the foes' health is gone than the team's.
@@ -574,72 +512,83 @@ func _souls_share() -> float:
 	return clampf(0.5 + 0.5 * (e - a), 0.0, 1.0)
 
 
-## A sideways drag on the field looks along the team's line; the camera stays there a moment.
+## The field under the player's finger: hold to fire, drag to aim, let go for cover; a tap on a heroine
+## takes her gun, a tap on a foe marks it.
 func _gui_input(event: InputEvent) -> void:
-	if _phase != "fight" and _phase != "intro":
+	if _phase != "fight":
 		return
 	var mb := event as InputEventMouseButton
 	if mb and mb.button_index == MOUSE_BUTTON_LEFT:
 		if mb.pressed:
-			_drag_from = mb.position
-			_drag_cam = _cam_goal
+			_press_at = mb.position
+			_press_t = Time.get_ticks_msec() / 1000.0
 			_dragged = false
+			# A finger on another heroine picks her first (a tap); anywhere else fires at once.
+			var her := str(_line.call("ally_at", mb.position))
+			if her == "" or her == _sim.gunner():
+				_line.call("press", mb.position)
 		else:
-			if _drag_from != Vector2.INF and not _dragged and _phase == "fight":
-				_tap_field(mb.position)
-			_drag_from = Vector2.INF
+			_lift(mb.position)
 		return
 	var mm := event as InputEventMouseMotion
-	if mm and _drag_from != Vector2.INF:
-		var dx := mm.position.x - _drag_from.x
-		if absf(dx) > 12.0:
+	if mm and _press_at != Vector2.INF:
+		if not _dragged and mm.position.distance_to(_press_at) > 12.0:
 			_dragged = true
-			_cam_goal = _clamp_cam(_drag_cam - dx * 1.15)
-			_cam_x = lerpf(_cam_x, _cam_goal, 0.5)
-			_swipe_until = Time.get_ticks_msec() / 1000.0 + SWIPE_HOLD
-			accept_event()
+			if not bool(_line.get("held")):
+				_line.call("press", _press_at)
+		_line.call("drag", mm.relative)
+		accept_event()
 
 
-## A tap on the field: the heroine or foe under the finger (heroines first: they stand in front).
-## A heroine takes the spotlight (faster ultimate, harder hits; a short cooldown between switches),
-## a foe becomes the team's mark.
-func _tap_field(p: Vector2) -> void:
-	var best: Node2D = null
-	var best_d := INF
-	for side: String in ["ally", "enemy"]:
-		for uid: String in _views:
-			var v: Node2D = _views[uid]
-			if str(v.get("side")) != side or v.get("dead"):
-				continue
-			var h := float(v.get("_head_h"))
-			var w := h * 0.36
-			var feet := v.global_position - global_position
-			var r := Rect2(feet.x - w * 0.5, feet.y - h * 0.95, w, h * 0.95)
-			if r.has_point(p):
-				var d := absf(p.x - feet.x)
-				if d < best_d:
-					best = v
-					best_d = d
-		if best:
-			break
-	if best == null:
+func _lift(p: Vector2) -> void:
+	if _press_at == Vector2.INF:
 		return
-	_tap_unit(best)
+	var quick := not _dragged and Time.get_ticks_msec() / 1000.0 - _press_t < TAP_S
+	_press_at = Vector2.INF
+	if bool(_line.get("held")) and not quick:
+		_hide_tap_hint()
+	_line.call("release")
+	if quick:
+		_tap_field(p)
+
+
+## A second finger while the first holds the field: a full card casts, a foe takes the mark. (Buttons only
+## hear the first finger.)
+func _input(event: InputEvent) -> void:
+	var st := event as InputEventScreenTouch
+	if st == null or not st.pressed or _press_at == Vector2.INF or st.index == 0 or _phase != "fight":
+		return
+	for uid: String in _portraits:
+		var c: Control = _portraits[uid]
+		if is_instance_valid(c) and c.get_global_rect().has_point(st.position):
+			_on_portrait(uid)
+			return
+	var foe := str(_line.call("foe_at", get_global_transform().affine_inverse() * st.position))
+	if foe != "":
+		_tap_unit(_views[foe])
+
+
+## A tap on the field: a foe becomes the team's mark, a heroine hands over her gun.
+func _tap_field(p: Vector2) -> void:
+	var her := str(_line.call("ally_at", p))
+	var foe := str(_line.call("foe_at", p))
+	if her != "" and her != _sim.gunner():
+		_tap_unit(_views[her])
+	elif foe != "":
+		_tap_unit(_views[foe])
 
 
 func _tap_unit(best: Node2D) -> void:
 	var uid := str(best.get("uid"))
 	if str(best.get("side")) == "ally":
+		if _line.call("take", uid):
+			_focus_uid = uid
+			Kit.sfx("tap")
+			UI.haptic(18)
 		if _sim.set_spotlight(uid):
 			for k: String in _views:
 				_views[k].call("set_spotlit", k == uid)
-			_focus(uid, true)
-			_swipe_until = Time.get_ticks_msec() / 1000.0 + SWIPE_HOLD
 			_galley.call("chip", uid, "SPOTLIGHT", false)
-			Kit.sfx("tap")
-			UI.haptic(18)
-		elif _sim.spotlight() != uid:
-			_galley.call("chip", uid, "COOLING", false)
 	else:
 		if _sim.set_mark(uid):
 			for k: String in _views:
@@ -647,19 +596,41 @@ func _tap_unit(best: Node2D) -> void:
 			_galley.call("chip", uid, "MARKED", true)
 			Kit.sfx("tap")
 			UI.haptic(12)
-	_hide_tap_hint()
+
+
+## Screenshots and clips: the sight plays itself.
+func _hand_demo() -> void:
+	var t := 0.0
+	await get_tree().create_timer(INTRO_TIME + 1.4).timeout
+	while is_inside_tree() and _phase == "fight":
+		if _hold <= 0.0:
+			var cycle := fmod(t, 6.2)
+			var foe := ""
+			for uid: String in _views:
+				if str(_views[uid].get("side")) != "ally" and not _views[uid].get("dead") and (foe == "" or _sim.can_break(uid)):
+					foe = uid
+			var sight: Control = _line.get("sight")
+			if foe != "" and cycle < 4.9:
+				if not bool(_line.get("held")):
+					_line.call("press", _line.call("weak_point", foe))
+				var goal: Vector2 = (_line.call("weak_point", foe) as Vector2) + Vector2(sin(t * 3.1), cos(t * 2.3)) * 11.0
+				sight.set("at", (sight.get("at") as Vector2).lerp(goal, 0.16))
+			else:
+				_line.call("release")
+			t += get_process_delta_time()
+		await get_tree().process_frame
 
 
 ## The first fights teach the taps: a sticker over the field until the player has used them.
 func _show_tap_hint() -> void:
-	if Game.setting("seen_tap_hint") == true or _tap_hint != null:
+	if Game.setting("seen_gun_hint") == true or _tap_hint != null:
 		return
 	var hint := _sticker(BP.PAPER)
-	var l := BP.t("TAP A HEROINE: SPOTLIGHT  ·  TAP A FOE: MARK", 13, BP.INK, "mono_bold")
+	var l := BP.t("HOLD TO FIRE  ·  DRAG TO AIM  ·  LET GO FOR COVER", 13, BP.INK, "mono_bold")
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_child(l)
 	var f := _field_rect()
-	hint.position = Vector2((_width() - 520.0) * 0.5, f.position.y + f.size.y * 0.3)
+	hint.position = Vector2((_width() - 520.0) * 0.5, f.end.y - 58.0)
 	hint.custom_minimum_size = Vector2(520, 0)
 	hint.rotation = -0.015
 	_overlay.add_child(hint)
@@ -669,7 +640,7 @@ func _show_tap_hint() -> void:
 func _hide_tap_hint() -> void:
 	if _tap_hint and is_instance_valid(_tap_hint):
 		_tap_hint.queue_free()
-		Game.set_setting("seen_tap_hint", true)
+		Game.set_setting("seen_gun_hint", true)
 	_tap_hint = null
 
 
@@ -1159,8 +1130,6 @@ func _process(delta: float) -> void:
 	_update_kick(delta)
 	_sync_print_layers()
 	_dim.modulate.a = move_toward(_dim.modulate.a, _dim_target, delta * 4.0)
-	_cam_x = lerpf(_cam_x, _cam_goal, 1.0 - exp(-delta * CAM_RATE))
-	_place_units()
 	if _souls and _souls_won < 0:
 		_souls.call("update_share", _souls_share())
 	match _phase:
@@ -1176,6 +1145,9 @@ func _process(delta: float) -> void:
 			_phase_t += delta
 			if _phase_t >= END_DELAY:
 				_finish(_sim.outcome())
+	_line.set("speed", _speed)
+	_line.call("step", delta, _phase == "fight" and _hold <= 0.0 and _hitstop <= 0.0, _display_ms)
+	_slide_backdrop()
 	_update_hud()
 
 
@@ -1194,7 +1166,7 @@ func _step_display(delta: float) -> void:
 			return
 		_end_hold()
 	_display_ms += delta * 1000.0 * _speed
-	while not _sim.is_over() and float(_sim.t_ms) < _display_ms + SIM_LEAD_MS:
+	while not _sim.is_over() and float(_sim.t_ms) < _display_ms + LEAD_S * 1000.0 * _speed:
 		_ingest(_sim.step())
 	while not _queue.is_empty() and float(_queue[0].at) <= _display_ms:
 		var item: Dictionary = _queue.pop_front()
@@ -1206,23 +1178,35 @@ func _step_display(delta: float) -> void:
 
 
 func _ingest(events: Array) -> void:
+	var flight := LEAD_S * 1000.0 * _speed
+	var gunner := ""
 	for ev: Dictionary in events:
 		var t := float(ev.get("t", _sim.t_ms))
 		match str(ev.type):
 			"attack":
-				var v: Node2D = _views.get(str(ev.src))
-				var anim := str(v.call("attack_anim")) if v else "attack_melee"
-				if anim == "attack_ranged":
-					var rel: float = float(v.get("release_ms")) if v and float(v.get("release_ms")) > 0.0 else float(HIT_LEAD.attack_ranged)
-					_push(t - rel - BOLT_MS, ev)
-					_push(t - BOLT_MS, {"type": "_bolt", "src": ev.src, "target": ev.target, "t": t})
-				else:
-					var hit: float = float(v.get("hit_ms")) if v and float(v.get("hit_ms")) > 0.0 else float(HIT_LEAD.get(anim, 330.0))
-					_push(t - hit, ev)
+				_push(t - flight, ev)
+			"round":
+				# The gun answers the finger: the round leaves now, its damage (tagged) follows.
+				gunner = str(ev.src)
+				_line.call("round_fired", ev, maxf(t - _display_ms, 0.0) / 1000.0 / _speed)
+				if str(ev.target) != "":
+					_gov_haptic(5, 0.22, 90)
+			"damage":
+				if gunner != "" and str(ev.src) == gunner and not bool(ev.get("dot", false)) and not bool(ev.get("from_ultimate", false)):
+					ev["round"] = true
+				_push(t, ev)
 			"end":
 				_push(t + 350.0, ev)
 			_:
 				_push(t, ev)
+	# Which rounds were on a weak point: the round comes just before its damage.
+	var core := false
+	for ev: Dictionary in events:
+		if str(ev.type) == "round":
+			core = bool(ev.core)
+		elif ev.has("round"):
+			ev["core"] = core
+			core = false
 
 
 func _push(at: float, ev: Dictionary) -> void:
@@ -1239,18 +1223,16 @@ func _apply(ev: Dictionary) -> void:
 			var src: Node2D = _views.get(str(ev.src))
 			var dst: Node2D = _views.get(str(ev.target))
 			if src and dst and not src.get("dead"):
-				src.call("play_attack", _lunge_point(src, dst))
-				# The camera finds the heroine acting, or the one being hit.
-				_focus(str(ev.src) if str(src.get("side")) == "ally" else str(ev.target))
-				if str(src.call("attack_anim")) != "attack_ranged" and not bool(src.get("has_swing_vfx")):
-					UI.sfx("brush", -1.0, 0.0 if str(ev.src) == _focus_uid else -6.0)
-		"_bolt":
-			var s2: Node2D = _views.get(str(ev.src))
-			var d2: Node2D = _views.get(str(ev.target))
-			if s2 and d2 and not s2.get("dead"):
-				var on_her := str(d2.get("side")) == "ally"
-				_press.call("droplet", s2, d2, BOLT_MS / 1000.0 / _speed, HitPlan.INK if on_her else HitPlan.PAPER)
-				UI.sfx("flick", -1.0, 0.0 if str(ev.src) == _focus_uid else -6.0)
+				if str(src.get("side")) == "ally":
+					_line.call("auto_attack", str(ev.src), str(ev.target))
+				else:
+					_line.call("foe_shot", str(ev.src), str(ev.target), LEAD_S)
+		"reload":
+			_line.call("reloading", ev)
+		"break":
+			_on_break(ev)
+		"chorus":
+			_on_chorus(ev)
 		"damage":
 			_on_damage(ev)
 		"heal":
@@ -1278,6 +1260,8 @@ func _apply(ev: Dictionary) -> void:
 			if tv and not tv.get("dead"):
 				var st := str(ev.status)
 				tv.call("add_status", st, _display_ms + float(ev.duration_ms))
+				if st == "stun":
+					_line.call("unwind", str(ev.target))
 				var info: Array = STATUS_TEXT.get(st, [st.to_upper(), false])
 				_galley.call("chip", str(ev.target), str(info[0]), bool(info[1]), st if st in ["stun", "charm"] else "")
 				UI.sfx("clack", 1.4)
@@ -1352,11 +1336,16 @@ func _on_damage(ev: Dictionary) -> void:
 			UI.sfx("stamp", 1.15)
 		_hit_stop(0.08)
 		return
+	if not on_ally:
+		_line.call("landed", uid, str(ev.src), bool(ev.get("core", false)), int(ev.hp_after) <= 0)
+	if ev.has("round"):
+		_on_round_damage(ev, dst, uid, amount, crit, adv, hp_before)
+		return
 	var kind := "melee"
 	if src:
 		var anim := str(src.call("attack_anim"))
 		var spr: Node = src.get("sprite")
-		if anim == "attack_ranged":
+		if anim == "attack_ranged" or str(src.get("side")) == "ally":
 			kind = "ranged"
 		elif anim == "attack_thrust":
 			kind = "thrust"
@@ -1374,10 +1363,97 @@ func _on_damage(ev: Dictionary) -> void:
 	var by_focus := src != null and str(ev.src) == _focus_uid
 	if by_focus and not on_ally:
 		_focus_foe = uid
+	if not on_ally:
+		# A shot's print is a small one: the guns fire often, and the foes must stay readable.
+		plan.size = float(plan.size) * 0.6
 	_galley.call("hit", uid, amount, on_ally, crit, adv, "", bool(hit.absorbed), by_focus)
 	if execute:
 		_stamp_executed(dst)
 	_print_blow(src, dst, plan, kind)
+	if on_ally:
+		_line.call("struck", uid, bool(plan.jolt))
+
+
+## A hand-fired round landing: its number joins the tally; a light gun only sparks (gunline.gd), a heavy
+## one (or a kill) prints, knocks and stops like a blow of the camera's heroine.
+func _on_round_damage(ev: Dictionary, dst: Node2D, uid: String, amount: int, crit: bool, adv: bool, hp_before: int) -> void:
+	var src: Node2D = _views.get(str(ev.src))
+	var w := BattleSim.weapon(str((src.get("sprite") as Node).get("role")))
+	var heavy := int(w.every_ms) >= 400
+	var core := bool(ev.get("core", false))
+	var kill := int(ev.hp_after) <= 0
+	_focus_foe = uid
+	_galley.call("hit", uid, amount, false, crit, adv, "", amount > 0 and hp_before == int(ev.hp_after), heavy)
+	if bool(ev.get("execute", false)):
+		_stamp_executed(dst)
+	if heavy or kill:
+		var plan := HitPlan.plan({"kind": "ranged", "on_ally": false, "crit": core or crit, "adv": adv, "kill": kill,
+			"last_foe": kill and _foes_standing() == 0, "dst_uid": uid}, {"speed": _speed, "motion": Kit.motion_ok(),
+			"champion": _mode == "champion", "focus": true, "now": Time.get_ticks_msec(), "gov": _hit_gov})
+		_print_blow(src, dst, plan, "ranged")
+		return
+	var now := Time.get_ticks_msec()
+	if now - _round_take_at >= 150:
+		_round_take_at = now
+		dst.call("play_hit")
+		dst.call("knock", Vector2(randf_range(-0.5, 0.5), -1.0), 5.0 if core else 3.0, 0.99)
+
+
+## A foe's ultimate broken: BREAK slams across it, the field jolts, and it reels (the stun's own chip).
+func _on_break(ev: Dictionary) -> void:
+	var dst: Node2D = _views.get(str(ev.target))
+	if dst == null:
+		return
+	dst.call("set_energy", 0)
+	_line.call("unwind", str(ev.target))
+	var at: Vector2 = dst.call("chest_global")
+	var fire: Node2D = _line.get("fire")
+	fire.call("ring", fire.to_local(at), BP.SIG, 260.0, 0.5)
+	fire.call("sparks", fire.to_local(at), Color(1.0, 0.75, 0.5), 30, 900.0)
+	_slam("BREAK", get_global_transform().affine_inverse() * at, 150)
+	UI.sfx("break")
+	UI.haptic(45, 0.9)
+	_hit_stop(0.12)
+	_kick(Vector2.UP, 14.0)
+	dst.call("impact", 3, HitPlan.INK, HitPlan.SIG)
+	dst.call("knock", Vector2.UP, 16.0, 0.95)
+
+
+## Full Chorus: the whole squad's light turns gold and the sticker over the cards counts it down.
+func _on_chorus(ev: Dictionary) -> void:
+	_chorus_until = _display_ms + float(ev.ms)
+	_line.call("set_chorus", true)
+	var f := _field_rect()
+	_slam("FULL CHORUS", Vector2(_width() * 0.5, f.position.y + f.size.y * 0.3), 128)
+	UI.sfx("chorus")
+	UI.haptic(60, 1.0)
+	_screen_flash(Color(1.0, 0.8, 0.4), 0.5)
+
+
+## A word slammed onto the field like FIGHT: signal type over an ink plate printed out of register.
+func _slam(word: String, at: Vector2, px: int) -> void:
+	var box := Control.new()
+	box.mouse_filter = MOUSE_FILTER_IGNORE
+	var sz := Vector2(_width(), px * 1.3)
+	box.size = sz
+	box.pivot_offset = sz * 0.5
+	var half := Kit.font("compressed").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * 0.5 + 14.0
+	box.position = Vector2(clampf(at.x, half, maxf(_width() - half, half)), at.y) - sz * 0.5
+	box.rotation = -0.05
+	for plate: Array in [[BP.INK, Vector2(6, 5)], [BP.SIG, Vector2.ZERO]]:
+		var l := BP.t(word, px, plate[0], "compressed")
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.size = sz
+		l.position = plate[1]
+		box.add_child(l)
+	_overlay.add_child(box)
+	box.scale = Vector2(1.7, 1.7)
+	var tw := box.create_tween()
+	tw.tween_property(box, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.5)
+	tw.tween_property(box, "modulate:a", 0.0, 0.2)
+	tw.tween_callback(box.queue_free)
 
 
 ## An execute: the EXECUTED rubber stamp pressed across her in signal (one accent: it is the kill that
@@ -1544,12 +1620,10 @@ func _sync_portrait(v: Node2D) -> void:
 		p.call("set_hp", int(v.get("hp")))
 
 
-## Where a melee lunge should stop: just short of the target, along the line between them.
+## Where an ultimate's lunge should stop: a step toward the target.
 func _lunge_point(src: Node2D, dst: Node2D) -> Vector2:
 	var a := src.global_position
-	var b := dst.global_position
-	# Front view: the big heroines step a little toward their mark; foes come further forward.
-	return a + (b - a) * (0.16 if str(src.get("side")) == "ally" else 0.3)
+	return a + (dst.global_position - a) * 0.16
 
 
 ## Bottom edge of the top strip (and the boss band) in the numbers' (Galley's) space.
@@ -1616,9 +1690,6 @@ func _start_cutin(v: Node2D, ev: Dictionary) -> void:
 		if cand and str(cand.get("side")) != "ally" and not cand.get("dead"):
 			tv = cand
 			break
-	_focus(uid, true)
-	_cam_x = _cam_goal
-	_place_units()
 	v.call("play_ultimate", _lunge_point(v, tv) if tv else Vector2.INF)
 	_units.move_child(v, -1)
 	var step := int(ev.get("encore", 0))
@@ -1696,6 +1767,8 @@ func _on_ult_contact() -> void:
 	if is_instance_valid(_ult_caster):
 		from_right = (_ult_caster.call("chest_global") as Vector2).x > gp.x
 	BattleFx.splash(_fx, _fx.to_local(gp), BP.SIG, 380.0 * float(tv.get("depth_scale")), from_right)
+	if is_instance_valid(_ult_caster):
+		_line.call("ultimate", str(_ult_caster.get("uid")), _ult_main)
 	var sp: Node2D = tv.get("sprite")
 	if sp:
 		sp.call("two_tone", true, Color("141517"), Color("ff5c29"), 0.45)
@@ -1741,7 +1814,11 @@ func _layout_order() -> void:
 	var order: Array = []
 	for uid: String in _views:
 		order.append(_views[uid])
-	order.sort_custom(func(a: Node2D, b: Node2D) -> bool: return a.position.y < b.position.y)
+	# Foes by depth, then the squad, the heroine in hand in front of her neighbours.
+	var lead := str(_line.get("lead")) if _line else ""
+	var depth := func(v: Node2D) -> float:
+		return v.position.y + (0.0 if str(v.get("side")) != "ally" else (6000.0 if str(v.get("uid")) == lead else 4000.0))
+	order.sort_custom(func(a: Node2D, b: Node2D) -> bool: return float(depth.call(a)) < float(depth.call(b)))
 	var foes := 0
 	for i in order.size():
 		_units.move_child(order[i], i)
@@ -1749,6 +1826,8 @@ func _layout_order() -> void:
 			foes = i + 1
 	if _press:
 		_units.move_child(_press, foes)
+	if _line:
+		_units.move_child(_line.get("covers"), foes + 1)
 	_units.move_child(_dim, -1)
 
 
@@ -1760,7 +1839,9 @@ func _on_portrait(uid: String) -> void:
 	if p == null or v == null or v.get("dead"):
 		return
 	if int(v.get("energy")) < 1000:
-		UI.toast("%s is still charging" % str(Game.hero_def(str(v.get("hero_id"))).get("name", "")))
+		# Her card before it is full: her gun, please.
+		if _phase == "fight":
+			_tap_unit(v)
 		return
 	if _sim.request_ultimate(uid):
 		UI.sfx("tap")
@@ -1807,6 +1888,7 @@ func _skip() -> void:
 	var out := _sim.run_to_end()
 	_queue.clear()
 	_press.call("clear")
+	(_line.get("fire") as Node2D).call("clear")
 	_stamps.call("clear")
 	_galley.call("clear")
 	_hold = 0.0
@@ -1867,6 +1949,8 @@ func _on_end(winner: String) -> void:
 		return
 	_phase = "ending"
 	_phase_t = 0.0
+	_press_at = Vector2.INF
+	_line.call("finish")
 	_manual_hint.visible = false
 	# The cards' numbers draw above the strip (and so above the report): they go with the fight.
 	_galley.set("cards", {})
@@ -2162,9 +2246,15 @@ func _update_hud() -> void:
 		return
 	if _encore_tag:
 		var left := (_encore_until - _display_ms) / 1000.0
-		var on := _phase == "fight" and _hold <= 0.0 and left > 0.0
+		var gold := (_chorus_until - _display_ms) / 1000.0
+		if gold <= 0.0 and _chorus_until >= 0.0:
+			_chorus_until = -1.0
+			_line.call("set_chorus", false)
+		var on := _phase == "fight" and _hold <= 0.0 and (left > 0.0 or gold > 0.0)
 		_encore_tag.visible = on
-		if on:
+		if on and gold > 0.0:
+			_encore_label.text = "FULL CHORUS  ·  %.1f S  ·  TEAM ATK +%d%%" % [gold, BattleSim.CHORUS_ATK_BP / 100]
+		elif on:
 			_encore_label.text = "ENCORE  ·  %.1f S  ·  CAST ANOTHER TO CHAIN" % left
 	var foes := 0
 	var team := 0
