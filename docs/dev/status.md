@@ -28,6 +28,13 @@ list is `docs/dev/backlog.md`** (the autopilot block keeps it current).
 
 ## Where things stand
 
+- **Design overhaul, concept stage (2026-12-28, cloud session).** The owner: the app "looks so AI generated,
+  especially the fonts"; they sent ten references. The v4 poster look (cream paper, orange, mono labels) is on
+  its way out. First concept: the eclipse Lobby and our own capitals, `tools/concepts/eclipse/` (README there),
+  sent to the owner, no answer yet. No screen in the game has changed; don't start before their yes.
+- **Token use (2026-12-28).** The owner: "why is this project burning so many fucking tokens". Measured: 95% of
+  a long chat is re-reading its own history (about 236,000 tokens a step). One job per chat, batch the steps,
+  read only the part of this file you need, no polish rounds before the owner has seen the idea.
 - **The fighting overhaul (2026-12-28, cloud session; branch `claude/charming-faraday-zxmwi2` until the
   owner says to merge).** The owner: "i want the final fighting overhaul we were talking about. lets revisit
   the rigging, find a way to make it faster, and make the fighting like NIKKE". Everything is in
