@@ -1,0 +1,230 @@
+{
+	"celestial_mortar": {
+		"muzzle": [
+			176,
+			24
+		],
+		"pivot": [
+			176,
+			270
+		],
+		"size": [
+			353,
+			337
+		]
+	},
+	"celestial_needler": {
+		"muzzle": [
+			176,
+			25
+		],
+		"pivot": [
+			176,
+			289
+		],
+		"size": [
+			353,
+			361
+		]
+	},
+	"celestial_rail": {
+		"muzzle": [
+			176,
+			31
+		],
+		"pivot": [
+			176,
+			356
+		],
+		"size": [
+			353,
+			445
+		]
+	},
+	"celestial_rifle": {
+		"muzzle": [
+			176,
+			28
+		],
+		"pivot": [
+			176,
+			326
+		],
+		"size": [
+			353,
+			407
+		]
+	},
+	"celestial_scatter": {
+		"muzzle": [
+			176,
+			24
+		],
+		"pivot": [
+			176,
+			270
+		],
+		"size": [
+			353,
+			337
+		]
+	},
+	"cover_celestial": {
+		"size": [
+			760,
+			214
+		]
+	},
+	"cover_fallen": {
+		"size": [
+			760,
+			223
+		]
+	},
+	"cover_infernal": {
+		"size": [
+			760,
+			258
+		]
+	},
+	"fallen_mortar": {
+		"muzzle": [
+			189,
+			24
+		],
+		"pivot": [
+			189,
+			272
+		],
+		"size": [
+			379,
+			340
+		]
+	},
+	"fallen_needler": {
+		"muzzle": [
+			176,
+			25
+		],
+		"pivot": [
+			176,
+			289
+		],
+		"size": [
+			353,
+			361
+		]
+	},
+	"fallen_rail": {
+		"muzzle": [
+			176,
+			32
+		],
+		"pivot": [
+			176,
+			370
+		],
+		"size": [
+			353,
+			463
+		]
+	},
+	"fallen_rifle": {
+		"muzzle": [
+			176,
+			30
+		],
+		"pivot": [
+			176,
+			339
+		],
+		"size": [
+			353,
+			424
+		]
+	},
+	"fallen_scatter": {
+		"muzzle": [
+			176,
+			24
+		],
+		"pivot": [
+			176,
+			274
+		],
+		"size": [
+			353,
+			342
+		]
+	},
+	"infernal_mortar": {
+		"muzzle": [
+			189,
+			23
+		],
+		"pivot": [
+			189,
+			261
+		],
+		"size": [
+			379,
+			326
+		]
+	},
+	"infernal_needler": {
+		"muzzle": [
+			157,
+			25
+		],
+		"pivot": [
+			157,
+			289
+		],
+		"size": [
+			315,
+			361
+		]
+	},
+	"infernal_rail": {
+		"muzzle": [
+			141,
+			32
+		],
+		"pivot": [
+			141,
+			370
+		],
+		"size": [
+			283,
+			463
+		]
+	},
+	"infernal_rifle": {
+		"muzzle": [
+			141,
+			30
+		],
+		"pivot": [
+			141,
+			339
+		],
+		"size": [
+			283,
+			424
+		]
+	},
+	"infernal_scatter": {
+		"muzzle": [
+			163,
+			24
+		],
+		"pivot": [
+			163,
+			274
+		],
+		"size": [
+			327,
+			342
+		]
+	}
+}

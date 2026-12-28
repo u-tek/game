@@ -223,7 +223,7 @@ static func inputs(name: String) -> Dictionary:
 			}
 		"battles":
 			return {
-				"about": "BattleSim (src/core/battle_sim.gd): setup + seed -> every event of every step() in order, outcome() and the final units. inputs (optional): before step number `tick` (1 = first step), set_spotlight(uid) (kind spotlight) or set_mark(uid) (kind mark); then manual_ultimates: request_ultimate(uid); `accepted` is each call's result. Then run_to_end() on a fresh sim must give the same outcome.",
+				"about": "BattleSim (src/core/battle_sim.gd): setup + seed -> every event of every step() in order, outcome() and the final units. inputs (optional): before step number `tick` (1 = first step), set_spotlight(uid) (kind spotlight), set_mark(uid) (kind mark), take_gun(uid) (kind gun), set_trigger(on) (kind trigger) or set_aim(uid, core) (kind aim), in list order; then manual_ultimates: request_ultimate(uid); `accepted` is each call's result. Then run_to_end() on a fresh sim must give the same outcome.",
 				"battles": _battle_inputs(),
 			}
 		"session":
@@ -537,6 +537,14 @@ static func _battle_inputs() -> Array:
 		"inputs": [{"tick": 8, "kind": "spotlight", "uid": "a0"}, {"tick": 12, "kind": "spotlight", "uid": "a2"},
 			{"tick": 15, "kind": "mark", "uid": "e2"}, {"tick": 40, "kind": "spotlight", "uid": "a2"},
 			{"tick": 50, "kind": "mark", "uid": "e2"}, {"tick": 60, "kind": "mark", "uid": "e3"}]})
+	# Every weapon class by hand: rifle (uriela), scatter (cassiel), needler (liora), mortar (seraphiel),
+	# rail (nuriel); reloads, cover, weak points, breaks, Full Chorus.
+	var hand := {"seed": 1228, "allies": _team("a", [["cassiel", 0, 66, 5], ["uriela", 1, 66, 5], ["liora", 2, 66, 5],
+		["seraphiel", 3, 66, 5], ["nuriel", 4, 66, 5]]),
+		"enemies": _team("e", [["brakka", 0, 64, 5, true], ["cassiel", 1, 70, 5], ["orrin", 2, 66, 5], ["imra", 3, 60, 4], ["kessa", 4, 60, 4]])}
+	var played := _hand_play(hand)
+	out.append({"name": "hand_fired", "about": "The player's gun (kinds gun, trigger, aim): each ally's weapon in turn, cover and reloads, weak points, broken ultimates, and hand-fired chains into Full Chorus.",
+		"setup": hand, "auto_ultimates": false, "manual_ultimates": played.requests, "inputs": played.inputs})
 	out.append({"name": "legends_awakened", "about": "Awakened Legendaries on both sides (UnitSetup awaken 1-3: legend passives from A1, empowered ultimates from A2).",
 		"setup": {"seed": 6161, "allies": _team("a", [["argentiel", 0, 110, 6, false, 1], ["gantra", 1, 110, 6, false, 2],
 			["seraphiel", 2, 110, 6, false, 2], ["sanariel", 3, 110, 6, false, 3], ["mordessa", 4, 110, 6, false, 2]]),
@@ -548,6 +556,69 @@ static func _battle_inputs() -> Array:
 			"enemies": _team("e", [["brakka", 0, 30, 4], ["orrin", 1, 30, 4], ["liora", 2, 30, 4]])},
 		"auto_ultimates": true, "manual_ultimates": []})
 	return out
+
+
+## Plays one entry of a battle's `inputs` on the sim; returns it with `accepted`.
+static func battle_input(sim: BattleSim, r: Dictionary) -> Dictionary:
+	var out := r.duplicate()
+	out["accepted"] = true
+	match str(r.kind):
+		"spotlight":
+			out["accepted"] = sim.set_spotlight(str(r.uid))
+		"mark":
+			out["accepted"] = sim.set_mark(str(r.uid))
+		"gun":
+			out["accepted"] = sim.take_gun(str(r.uid))
+		"trigger":
+			sim.set_trigger(bool(r.on))
+		"aim":
+			sim.set_aim(str(r.uid), bool(r.core))
+	return out
+
+
+## A scripted player for the hand-fired battle: she takes each ally's weapon in turn (2.5 s firing, 1 s
+## in cover), goes for weak points two shots in three and for foes about to cast first, sometimes aims
+## at nothing, and saves the ultimates until three are full (an Encore chain into Full Chorus).
+static func _hand_play(setup: Dictionary) -> Dictionary:
+	var sim := BattleSim.new(setup)
+	sim.auto_ultimates = false
+	var inputs: Array = []
+	var reqs: Array = []
+	var chain: Array = []
+	var tick := 0
+	while not sim.is_over():
+		tick += 1
+		var now: Array = []
+		var phase := tick % 35
+		if phase == 1:
+			now.append({"tick": tick, "kind": "gun", "uid": "a%d" % (tick / 35 % 5)})
+			now.append({"tick": tick, "kind": "trigger", "on": true})
+		elif phase == 26:
+			now.append({"tick": tick, "kind": "trigger", "on": false})
+		if phase % 5 == 1:
+			var aim := ""
+			for u in sim.units:
+				if u.side == "enemy" and u.alive and (aim == "" or (sim.can_break(u.uid) and not sim.can_break(aim))):
+					aim = u.uid
+			now.append({"tick": tick, "kind": "aim", "uid": "" if tick % 40 == 11 else aim, "core": tick % 15 != 1})
+		if tick == 400:
+			now.append({"tick": tick, "kind": "gun", "uid": ""})
+		for r in now:
+			inputs.append(r)
+			battle_input(sim, r)
+		if chain.is_empty():
+			var full: Array = []
+			for u in sim.units:
+				if sim.can_ultimate(u.uid):
+					full.append(u.uid)
+			if full.size() >= 3:
+				chain = full
+		elif tick % 8 == 0:
+			var uid: String = chain.pop_front()
+			reqs.append({"tick": tick, "uid": uid})
+			sim.request_ultimate(uid)
+		sim.step()
+	return {"inputs": inputs, "requests": reqs}
 
 
 ## A deterministic request list for the manual battle: each ally asks 3 ticks after it could
@@ -590,8 +661,7 @@ static func _battles(f: Dictionary) -> Dictionary:
 			tick += 1
 			for r in b.get("inputs", []):
 				if int(r.tick) == tick:
-					var ok := sim.set_spotlight(str(r.uid)) if str(r.kind) == "spotlight" else sim.set_mark(str(r.uid))
-					ins.append({"tick": r.tick, "kind": r.kind, "uid": r.uid, "accepted": ok})
+					ins.append(battle_input(sim, r))
 			for r in b.manual_ultimates:
 				if int(r.tick) == tick:
 					reqs.append({"tick": r.tick, "uid": r.uid, "accepted": sim.request_ultimate(str(r.uid))})

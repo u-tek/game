@@ -337,6 +337,8 @@ class Sim:
         self.queue, self.full, self.eflags = [], [], []
         self.enc_t, self.enc_n, self.ult_bonus = -1000000000, 0, 0
         self.spot, self.spot_t, self.mark = "", -1000000000, ""
+        self.gun, self.gun_on, self.aim, self.aim_core = "", False, "", False
+        self.emin, self.chorus_t = EN["hit_min"], -1
         self.events = []
         self.dmg, self.heal_done = {}, {}
         for s in setup.get("allies", []): self.add(s, "ally")
@@ -389,6 +391,8 @@ class Sim:
         fa = B["first_attack_ms"]
         u.timer = fa["base"] + u.slot * fa["per_slot"] + self.rng.range_int(0, fa["random_max"])
         u.interval = max(B["min_interval_ms"], idiv(B["attack_interval_k"], spd))
+        u.w = B["gunner"]["weapons"][u.role]
+        u.ammo, u.reload, u.wait, u.volley, u.brk = u.w["rounds"], 0, 0, 0, 0
         self.units.append(u); self.by[uid] = u
         self.dmg[uid] = 0; self.heal_done[uid] = 0
 
@@ -430,7 +434,8 @@ class Sim:
         return best
     def Atk(self, u):
         m = u.mods
-        bp = 10000 + m.get("atk_up", 0) - m.get("atk_down", 0) + (B["spotlight"]["atk_bp"] if u.uid == self.spot else 0)
+        bp = 10000 + m.get("atk_up", 0) - m.get("atk_down", 0) + (B["spotlight"]["atk_bp"] if u.uid == self.spot else 0) \
+            + (B["chorus"]["atk_bp"] if self.t < self.chorus_t and u.side == "ally" else 0)
         return max(1, idiv(u.atk * max(bp, B["atk_floor_bp"]), 10000))
     def Def(self, u):
         m = u.mods
@@ -484,6 +489,70 @@ class Sim:
         self.mark = uid
         return True
 
+    def take_gun(self, uid):
+        if self.winner or uid == self.gun: return False
+        if uid != "":
+            u = self.by.get(uid)
+            if u is None or u.side != "ally" or not u.alive: return False
+        self.gun, self.gun_on, self.aim, self.aim_core = uid, False, "", False
+        return True
+
+    def set_trigger(self, on): self.gun_on = on and self.gun != ""
+
+    def set_aim(self, uid, core):
+        self.aim = uid if uid in self.by and self.by[uid].side == "enemy" else ""
+        self.aim_core = core and self.aim != ""
+
+    def gun_tick(self, u):
+        if u.wait > 0: u.wait -= TICK
+        if u.reload > 0:
+            u.reload -= TICK
+            if u.reload <= 0:
+                u.reload = 0; u.ammo = u.w["rounds"]
+                self.emit({"type": "reload", "unit": u.uid, "ms": 0})
+            return
+        if u.ammo <= 0 or (not self.gun_on and u.ammo < u.w["rounds"]):
+            u.reload = u.w["reload_ms"]
+            self.emit({"type": "reload", "unit": u.uid, "ms": u.w["reload_ms"]})
+            return
+        if self.gun_on and u.wait <= 0: self.fire_round(u)
+
+    def fire_round(self, u):
+        G, every = B["gunner"], u.w["every_ms"]
+        u.ammo -= 1; u.wait = every
+        tg = self.by.get(self.aim)
+        if tg is not None and not tg.alive: tg = None
+        core = self.aim_core and tg is not None
+        self.emit({"type": "round", "src": u.uid, "target": tg.uid if tg else "", "core": core, "ammo": u.ammo})
+        if tg is None: return
+        mult = idiv(idiv(G["power_bp"] * every, u.interval) * (10000 + u.mods.get("spd_up", 0)), 10000)
+        if core: mult = idiv(mult * (10000 + u.w["core_bp"]), 10000)
+        self.gain(u, max(1, idiv(EN["per_attack"] * every, u.interval)))
+        self.emin = 0
+        dealt = self.hit(u, tg, mult, False, 0)
+        if u.w["splash_bp"] > 0:
+            for f in self.living("enemy"):
+                if f is not tg: self.hit(u, f, idiv(mult * u.w["splash_bp"], 10000), False, 0)
+        self.emin = EN["hit_min"]
+        if tg.p["thorns"] > 0 and u.alive and dealt > 0:
+            self.apply_damage(tg, u, max(1, idiv(dealt * tg.p["thorns"], 10000)), False, False, False, False)
+        if core and tg.alive and tg.energy >= G["break_energy"]:
+            tg.brk += every
+            if tg.brk >= G["break_ms"]:
+                tg.brk = 0; tg.energy = 0
+                if tg.uid in self.full: self.full.remove(tg.uid)
+                self.setflag(tg)
+                self.emit({"type": "break", "src": u.uid, "target": tg.uid})
+                self.apply_status(u, tg, "stun", G["break_stun_ms"], 0, 0)
+        u.volley += every
+        if u.volley < u.interval: return
+        u.volley -= u.interval
+        if tg.alive: self.on_hit(u, tg)
+        if u.p["double"] > 0 and u.alive and tg.alive and self.rng.chance_bp(u.p["double"]):
+            self.emit({"type": "attack", "src": u.uid, "target": tg.uid})
+            self.strike(u, tg)
+        self.attack_heal(u)
+
     def request(self, uid):
         u = self.by.get(uid)
         if self.winner or u is None or u.side != "ally" or not u.alive or u.energy < EMAX or self.silenced(u) or uid in self.queue:
@@ -530,6 +599,11 @@ class Sim:
     def attack_phase(self):
         for u in self.units:
             if not u.alive or self.stunned(u): continue
+            if self.gun and u.uid == self.gun and "charm" not in u.st_end:
+                self.gun_tick(u)
+                if self.winner or not self.living("ally") or not self.living("enemy"):
+                    self.check_end(); return
+                continue
             if "spd_up" in u.st_end:
                 u.timer -= idiv(TICK * (10000 + u.mods.get("spd_up", 0)), 10000)
             else:
@@ -581,18 +655,24 @@ class Sim:
         if p["double"] > 0 and u.alive and tg.alive and self.rng.chance_bp(p["double"]):
             self.emit({"type": "attack", "src": u.uid, "target": tg.uid})
             self.strike(u, tg)
+        self.attack_heal(u)
+
+    def attack_heal(self, u):
+        p = u.p
         if p["atk_heal"] > 0 and u.alive:
             low = self.lowest(self.living(u.side))
             if low is not None:
                 self.heal(u, low, idiv(idiv(self.Atk(u) * p["atk_heal"], 10000) * (10000 + p["heal_bonus"]), 10000))
 
+    def on_hit(self, u, tg):
+        for e in u.p["on_hit"]:
+            if self.rng.chance_bp(e["chance_bp"]):
+                self.apply_status(u, tg, e["status"], e["duration_ms"], e.get("value_bp", 0), e.get("dot_mult_bp", 0))
+
     def strike(self, u, tg):
         dealt = self.hit(u, tg, 10000, False, 0)
         if dealt <= 0: return
-        if tg.alive:
-            for e in u.p["on_hit"]:
-                if self.rng.chance_bp(e["chance_bp"]):
-                    self.apply_status(u, tg, e["status"], e["duration_ms"], e.get("value_bp", 0), e.get("dot_mult_bp", 0))
+        if tg.alive: self.on_hit(u, tg)
         if tg.p["thorns"] > 0 and u.alive:
             self.apply_damage(tg, u, max(1, idiv(dealt * tg.p["thorns"], 10000)), False, False, False, False)
 
@@ -610,6 +690,7 @@ class Sim:
         V = B["variance_bp"]
         dmg = idiv(dmg * (10000 - V + (r >> 14) % (2 * V + 1)), 10000)
         if dst.p["dr"] > 0: dmg = idiv(dmg * (10000 - dst.p["dr"]), 10000)
+        if self.gun and dst.uid == self.gun and not self.gun_on: dmg = idiv(dmg * (10000 - B["gunner"]["cover_bp"]), 10000)
         dmg = max(dmg, 1)
         self.apply_damage(src, dst, dmg, crit, adv, from_ult, False)
         if src.p["lifesteal"] > 0 and src.alive:
@@ -629,7 +710,7 @@ class Sim:
             self.kill(dst, src); return
         if dst.energy < EMAX:
             old = dst.energy
-            e = min(EMAX, old + max(EN["hit_min"], min(EN["hit_max"], idiv(dmg * EN["per_full_hp"], dst.max_hp))))
+            e = min(EMAX, old + max(self.emin, min(EN["hit_max"], idiv(dmg * EN["per_full_hp"], dst.max_hp))))
             if e >= EMAX: self.full.append(dst.uid)
             if idiv(e, EN["event_step"]) != idiv(old, EN["event_step"]) or e >= EMAX: self.setflag(dst)
             dst.energy = e
@@ -721,7 +802,7 @@ class Sim:
             self.enc_n, self.enc_t = step, self.t
             self.ult_bonus = step * (E["step_bp"] if manual else E["auto_step_bp"])
         effects = list(u.ult["effects"]) + list(u.p["ult_bonus"])
-        u.energy = 0
+        u.energy = 0; u.brk = 0
         if u.uid in self.full: self.full.remove(u.uid)
         self.setflag(u)
         primary = self.basic_target(u)
@@ -734,6 +815,9 @@ class Sim:
         ev = {"type": "ultimate", "src": u.uid, "skill_id": u.ult["id"], "skill_name": u.ult["name"], "targets": ids}
         if step > 0: ev["encore"] = step
         self.emit(ev)
+        if manual and step >= B["chorus"]["step"]:
+            self.chorus_t = self.t + B["chorus"]["ms"]
+            self.emit({"type": "chorus", "src": u.uid, "ms": B["chorus"]["ms"]})
         for e, ts in zip(effects, resolved):
             self.apply_effect(u, e, ts)
             if self.winner or not self.living(self.foe(u.side)): break
@@ -1098,8 +1182,13 @@ for b in f["battles"]:
         tick += 1
         for r in b.get("inputs", []):
             if r["tick"] == tick:
-                ok = sim.set_spotlight(r["uid"]) if r["kind"] == "spotlight" else sim.set_mark(r["uid"])
-                ins.append({"tick": r["tick"], "kind": r["kind"], "uid": r["uid"], "accepted": ok})
+                k, ok = r["kind"], True
+                if k == "spotlight": ok = sim.set_spotlight(r["uid"])
+                elif k == "mark": ok = sim.set_mark(r["uid"])
+                elif k == "gun": ok = sim.take_gun(r["uid"])
+                elif k == "trigger": sim.set_trigger(r["on"])
+                elif k == "aim": sim.set_aim(r["uid"], r["core"])
+                ins.append(dict(r, accepted=ok))
         for r in b["manual_ultimates"]:
             if r["tick"] == tick:
                 reqs.append({"tick": r["tick"], "uid": r["uid"], "accepted": sim.request(r["uid"])})

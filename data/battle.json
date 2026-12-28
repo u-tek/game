@@ -17,5 +17,20 @@
 	"boss": {"hp_bp": 25000, "atk_bp": 11500, "def_bp": 11000, "stun_divisor": 2},
 	"status_refresh_event_ms": 1000,
 	"encore": {"window_ms": 3000, "step_bp": 1500, "auto_step_bp": 0, "max_steps": 4},
-	"spotlight": {"energy_bp": 3000, "atk_bp": 1000, "switch_ms": 3000}
+	"spotlight": {"energy_bp": 3000, "atk_bp": 1000, "switch_ms": 3000},
+	"gunner": {
+		"weapons": {
+			"striker": {"id": "rifle", "rounds": 30, "every_ms": 100, "reload_ms": 1200, "core_bp": 5000, "splash_bp": 0},
+			"guardian": {"id": "scatter", "rounds": 8, "every_ms": 500, "reload_ms": 1300, "core_bp": 4000, "splash_bp": 0},
+			"assassin": {"id": "rail", "rounds": 6, "every_ms": 800, "reload_ms": 1400, "core_bp": 10000, "splash_bp": 0},
+			"caster": {"id": "mortar", "rounds": 5, "every_ms": 900, "reload_ms": 1500, "core_bp": 2500, "splash_bp": 1500},
+			"support": {"id": "needler", "rounds": 50, "every_ms": 100, "reload_ms": 1500, "core_bp": 4000, "splash_bp": 0}
+		},
+		"power_bp": 15000,
+		"cover_bp": 5000,
+		"break_energy": 700,
+		"break_ms": 1000,
+		"break_stun_ms": 2000
+	},
+	"chorus": {"step": 2, "ms": 8000, "atk_bp": 2500}
 }

@@ -201,6 +201,13 @@ static func make_sprite(hero_id: String, skin_id: String = "") -> Node2D:
 	return s
 
 
+## Her figure from behind, for the battle (BackFigure: feet at origin, sized like make_sprite's).
+static func make_back(hero_id: String, skin_id: String = "") -> Node2D:
+	var s := BackFigure.new()
+	s.setup(hero_id, _skin_art(hero_id, skin_id))
+	return s
+
+
 ## Square head-and-shoulders portrait (transparent background) of the given size.
 static func make_portrait(hero_id: String, size: float, skin_id: String = "") -> Control:
 	var tr := TextureRect.new()

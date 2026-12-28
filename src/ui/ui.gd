@@ -98,6 +98,8 @@ const SFX_VOLUME_DB := {
 	"ult_in": -5.0, "ult_rise": -9.0, "ult_crack": -6.0, "ult_boom": -2.0,
 	"press": -9.0, "brush": -14.0, "flick": -14.0, "splat": -9.0, "tick": -18.0, "peel": -10.0,
 	"brayer": -14.0, "foil": -12.0,
+	"gun_rifle": -15.0, "gun_needler": -19.0, "gun_scatter": -9.0, "gun_rail": -8.0, "gun_mortar": -8.0,
+	"gun_foe": -20.0, "mag_out": -14.0, "mag_in": -11.0, "weak": -17.0, "break": -4.0, "chorus": -6.0,
 }
 
 ## App root (main.gd). Screens mount into root.content.

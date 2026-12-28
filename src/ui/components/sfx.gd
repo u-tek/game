@@ -14,14 +14,17 @@ extends RefCounted
 ## (src/ui/battle/press_layer.gd) add press (a platen's thunk: a blow printing), brush (the swing's
 ## swish), flick (a shot of ink leaving the hand), splat (it landing), tick (a type-bar tick: a burn
 ## or regen line), peel (a fallen echo's print lifting off), brayer (a rubber roller: a heal) and
-## foil (a crinkle: a shield).
+## foil (a crinkle: a shield); the back-view battle's guns add gun_rifle, gun_needler, gun_scatter,
+## gun_rail, gun_mortar (a round of each class), gun_foe (a foe's shot), mag_out and mag_in (a reload),
+## weak (a weak point hit), break (an ultimate broken) and chorus (Full Chorus).
 
 const RATE := 22050
 const NAMES: Array[String] = ["tap", "tab", "pop", "deny", "toggle", "coin", "sparkle", "close", "hit", "reward",
 	"ult", "summon", "victory", "defeat", "legendary",
 	"portal", "tell", "tell_big", "burst", "reveal", "riser", "beat", "slam", "stamp", "pulse", "rustle",
 	"printer", "tear", "shutter", "clack", "ult_in", "ult_rise", "ult_crack", "ult_boom",
-	"press", "brush", "flick", "splat", "tick", "peel", "brayer", "foil"]
+	"press", "brush", "flick", "splat", "tick", "peel", "brayer", "foil",
+	"gun_rifle", "gun_needler", "gun_scatter", "gun_rail", "gun_mortar", "gun_foe", "mag_out", "mag_in", "weak", "break", "chorus"]
 
 
 ## Builds the stream for `sound_name` (null if unknown).
@@ -30,6 +33,28 @@ static func make(sound_name: String) -> AudioStreamWAV:
 	match sound_name:
 		"tap":
 			s = _tap()
+		"gun_rifle":
+			s = _gun(0.15, 190.0, 58.0, 0.55, 34.0, 0.50, 201)
+		"gun_needler":
+			s = _gun(0.09, 420.0, 190.0, 0.30, 62.0, 0.72, 202)
+		"gun_scatter":
+			s = _gun(0.42, 130.0, 38.0, 1.0, 13.0, 0.30, 203)
+		"gun_rail":
+			s = _gun_rail()
+		"gun_mortar":
+			s = _gun(0.5, 95.0, 30.0, 0.9, 10.0, 0.14, 205)
+		"gun_foe":
+			s = _gun(0.16, 310.0, 90.0, 0.35, 30.0, 0.25, 206)
+		"mag_out":
+			s = _mag(false)
+		"mag_in":
+			s = _mag(true)
+		"weak":
+			s = _weak()
+		"break":
+			s = _break_snd()
+		"chorus":
+			s = _chorus()
 		"tab":
 			s = _tab()
 		"pop":
@@ -851,4 +876,85 @@ static func _foil() -> PackedFloat32Array:
 			if i0 + j >= b.size():
 				break
 			b[i0 + j] += rng.randf_range(-1.0, 1.0) * amp * exp(-float(j) / 6.0)
+	return b
+
+
+## A gunshot: a crack (noise through a one-pole filter, `open` its brightness) on a body tone that drops
+## from f0 to f1, clipped softly so it is loud without peaks.
+static func _gun(dur: float, f0: float, f1: float, body: float, fall: float, open: float, seed_v: int) -> PackedFloat32Array:
+	var b := _buf(dur)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var lp := 0.0
+	var tail := 0.0
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		ph += TAU * (f1 + (f0 - f1) * exp(-t * 38.0)) / RATE
+		var n := rng.randf_range(-1.0, 1.0)
+		lp += (n - lp) * open
+		tail += (n - tail) * 0.07
+		var crack := lp * exp(-t * fall * 2.6) * 1.5
+		var room := tail * exp(-t * fall * 0.6) * 0.8
+		var x := (sin(ph) * body * exp(-t * fall * 0.75) + crack + room) * minf(1.0, t * 3000.0)
+		b[i] = tanh(x * 1.8) * 0.8
+	return b
+
+
+## The rail: a charge squeak cut into a crack with a long falling ring.
+static func _gun_rail() -> PackedFloat32Array:
+	var b := _gun(0.55, 260.0, 44.0, 0.8, 11.0, 0.62, 204)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		ph += TAU * (2600.0 * exp(-t * 9.0) + 240.0) / RATE
+		b[i] = b[i] * 0.8 + sin(ph) * 0.26 * exp(-t * 8.0)
+	return b
+
+
+## A magazine: two latch clicks and a slide (in: the slide first, then a heavier seat).
+static func _mag(seat: bool) -> PackedFloat32Array:
+	var b := _buf(0.24)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 211 if seat else 212
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var n := rng.randf_range(-1.0, 1.0)
+		lp += (n - lp) * 0.35
+		var x := 0.0
+		for hit: Array in ([[0.0, 0.45, 1500.0], [0.11, 1.0, 620.0]] if seat else [[0.0, 0.9, 1100.0], [0.06, 0.5, 1900.0]]):
+			var u := t - float(hit[0])
+			if u >= 0.0:
+				x += (sin(TAU * float(hit[2]) * u) * 0.5 + (n - lp) * 0.8) * float(hit[1]) * exp(-u * 95.0)
+		x += lp * 0.18 * exp(-pow((t - (0.05 if seat else 0.12)) / 0.04, 2.0))
+		b[i] = x * 0.8
+	return b
+
+
+## A weak point hit: a bright glassy tick, high over the guns.
+static func _weak() -> PackedFloat32Array:
+	var b := _buf(0.16)
+	_bell(b, 0.0, 2350.0, 0.5, 26.0, 0.16)
+	_bell(b, 0.0, 3520.0, 0.35, 34.0, 0.14)
+	return b
+
+
+## A broken ultimate: glass over a drop.
+static func _break_snd() -> PackedFloat32Array:
+	var b := _gun(0.7, 210.0, 34.0, 0.9, 7.0, 0.8, 221)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 222
+	for k in 16:
+		_bell(b, 0.01 + rng.randf() * 0.28, rng.randf_range(1800.0, 5200.0), 0.16, 17.0, 0.35)
+	return b
+
+
+## Full Chorus: a stacked choir chord swelling in.
+static func _chorus() -> PackedFloat32Array:
+	var b := _buf(1.6)
+	for k: Array in [[0.0, 293.7], [0.0, 440.0], [0.05, 587.3], [0.1, 740.0], [0.16, 880.0]]:
+		_brass(b, float(k[0]), float(k[1]), 0.16, 1.35, 0.012)
+	for k: Array in [[0.18, 1174.7], [0.26, 1480.0], [0.34, 1760.0]]:
+		_bell(b, float(k[0]), float(k[1]), 0.14, 3.2, 1.2)
 	return b

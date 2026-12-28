@@ -408,6 +408,106 @@ func test_spotlight_and_mark(t: TestCtx) -> void:
 	t.ok(lit.set_spotlight("a1"), "after the cooldown the spotlight moves")
 
 
+## Plays `ticks` ticks with a0's weapon in hand, on e0's body or weak point; returns the events.
+func _fire(sim: BattleSim, ticks: int, core: bool, on: bool = true) -> Array:
+	sim.take_gun("a0")
+	sim.set_trigger(on)
+	sim.set_aim("e0", core)
+	var out: Array = []
+	for i in ticks:
+		out.append_array(sim.step())
+	return out
+
+
+func test_hand_fired_weapon(t: TestCtx) -> void:
+	var setup := {"seed": 31, "allies": [_unit("a0", "uriela", 0, 30, 1), _unit("a1", "ashra", 1, 30, 1)],
+		"enemies": [_unit("e0", "cassiel", 0, 80, 3), _unit("e1", "lucen", 1, 60, 1)]}
+	var w := BattleSim.weapon("striker")
+	var sim := BattleSim.new(setup)
+	sim.auto_ultimates = false
+	t.ok(not sim.take_gun("e0"), "a foe's weapon can't be taken")
+	var evs := _fire(sim, 45, false)
+	var rounds := 0
+	var reloads := 0
+	var basics := 0
+	for e in evs:
+		rounds += 1 if e.type == "round" else 0
+		reloads += 1 if e.type == "reload" and int(e.ms) > 0 else 0
+		basics += 1 if e.type == "attack" and e.src == "a0" else 0
+	t.eq(basics, 0, "no basic attacks of her own while the player fires")
+	t.eq(reloads, 1, "an empty magazine reloads by itself")
+	t.ok(rounds >= int(w.rounds) and rounds < 45, "a full magazine, then a pause (%d rounds)" % rounds)
+	# The weak point hits harder; hand fire beats leaving her on auto; aiming at nothing does no harm.
+	var dealt := func(core: bool, hand: bool) -> int:
+		var s2 := BattleSim.new(setup)
+		s2.auto_ultimates = false
+		if hand:
+			_fire(s2, 80, core)
+		else:
+			for i in 80:
+				s2.step()
+		return int(s2.outcome().damage_dealt.a0)
+	var body: int = dealt.call(false, true)
+	var core_dmg: int = dealt.call(true, true)
+	var auto_dmg: int = dealt.call(false, false)
+	t.ok(core_dmg > body * 13 / 10, "weak point hits are worth aiming for (%d vs %d)" % [core_dmg, body])
+	t.ok(body >= auto_dmg * 9 / 10, "body shots keep up with auto (%d vs %d)" % [body, auto_dmg])
+	t.ok(core_dmg > auto_dmg * 12 / 10, "aimed fire beats auto (%d vs %d)" % [core_dmg, auto_dmg])
+	# Letting go gives her back to auto.
+	t.ok(sim.take_gun(""), "let go")
+	var again := 0
+	for i in 30:
+		for e in sim.step():
+			again += 1 if e.type == "attack" and e.src == "a0" else 0
+	t.ok(again > 0, "she attacks by herself again")
+
+
+func test_cover_halves_damage(t: TestCtx) -> void:
+	var setup := {"seed": 5, "allies": [_unit("a0", "cassiel", 0, 40, 1)], "enemies": [_unit("e0", "uriela", 0, 40, 1)]}
+	var taken := func(cover: bool) -> int:
+		var sim := BattleSim.new(setup)
+		sim.auto_ultimates = false
+		var hurt := 0
+		for e in _fire(sim, 40, false, not cover):
+			if e.type == "damage" and e.target == "a0" and not e.from_ultimate:
+				hurt += int(e.amount)
+		return hurt
+	var open_dmg: int = taken.call(false)
+	var cover_dmg: int = taken.call(true)
+	t.ok(cover_dmg > 0 and cover_dmg * 10 < open_dmg * 7, "cover takes the edge off (%d vs %d)" % [cover_dmg, open_dmg])
+
+
+func test_break_and_full_chorus(t: TestCtx) -> void:
+	var setup := {"seed": 8, "allies": [_unit("a0", "uriela", 0, 30, 1), _unit("a1", "ashra", 1, 30, 1), _unit("a2", "liora", 2, 30, 1)],
+		"enemies": [_unit("e0", "cassiel", 0, 90, 3)]}
+	var sim := BattleSim.new(setup)
+	sim.auto_ultimates = false
+	sim.unit("e0").energy = BattleSim.BREAK_ENERGY + 20
+	t.ok(sim.can_break("e0"), "a foe about to cast can be broken")
+	var broke := false
+	var cast := false
+	for e in _fire(sim, 14, true):
+		broke = broke or e.type == "break"
+		cast = cast or (e.type == "ultimate" and e.src == "e0")
+	t.ok(broke and not cast, "weak point fire breaks her ultimate")
+	t.ok(sim.unit("e0").statuses.has("stun"), "and stuns her")
+	# Three ultimates by hand in one chain start Full Chorus; auto casts never do.
+	for auto: bool in [false, true]:
+		var s2 := BattleSim.new(setup)
+		s2.auto_ultimates = auto
+		for id in ["a0", "a1", "a2"]:
+			s2.unit(id).energy = BattleSim.ENERGY_MAX
+			if auto:
+				s2._full_energy.append(id)
+			else:
+				s2.request_ultimate(id)
+		var chorus := 0
+		for e in s2.step():
+			chorus += 1 if e.type == "chorus" else 0
+		t.eq(chorus, 0 if auto else 1, "Full Chorus (auto %s)" % auto)
+		t.eq(s2.chorus_left() > 0, not auto)
+
+
 func test_passives_unlock_by_stars(t: TestCtx) -> void:
 	# Noctaire 5 stars: on kill energy. Rare 1 star: no passives.
 	t.eq(HeroKits.active_passives("uriela", 1).size(), 0)

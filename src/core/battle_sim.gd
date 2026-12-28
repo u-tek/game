@@ -25,6 +25,13 @@ extends RefCounted
 ##   attacks with +atk_bp ATK; switching it needs switch_ms since the last switch. Mark (set_mark):
 ##   the allies' basic attacks go to the marked enemy while it lives (Taunt still wins; charmed
 ##   allies ignore it). Auto uses neither.
+## - The gun (take_gun / set_aim / set_trigger, the player's inputs; numbers in battle.json "gunner"):
+##   one ally at a time is fired by hand. While the trigger is held she fires her role's weapon round
+##   by round at the aimed enemy instead of making basic attacks (a round is worth its share of them;
+##   a hit on the weak point adds core_bp); let go, she takes cover (less damage) and reloads. Weak
+##   point hits on an enemy about to cast break it: the ultimate is lost and it is stunned.
+## - Full Chorus: a hand-fired Encore chain that reaches chorus.step gives every ally +atk_bp ATK for
+##   chorus.ms. With no input none of this runs, so auto battles are the same as before it.
 ## - Faction bonus (3/4/5 of one faction: +6/10/15% HP and ATK) and boss multipliers are
 ##   applied when the sim is built. 90 s limit: a timeout is a defeat.
 ## Every tunable number comes from data/battle.json (and hero kits from data/heroes.json).
@@ -73,6 +80,16 @@ static var ENCORE_MAX_STEPS: int = int(_B.encore.max_steps)
 static var SPOT_ENERGY_BP: int = int(_B.spotlight.energy_bp)
 static var SPOT_ATK_BP: int = int(_B.spotlight.atk_bp)
 static var SPOT_SWITCH_MS: int = int(_B.spotlight.switch_ms)
+## The gun: {role: {id, rounds, every_ms, reload_ms, core_bp, splash_bp}} and its shared numbers.
+static var WEAPONS: Dictionary = _B.gunner.weapons
+static var GUN_POWER_BP: int = int(_B.gunner.power_bp)
+static var COVER_BP: int = int(_B.gunner.cover_bp)
+static var BREAK_ENERGY: int = int(_B.gunner.break_energy)
+static var BREAK_MS: int = int(_B.gunner.break_ms)
+static var BREAK_STUN_MS: int = int(_B.gunner.break_stun_ms)
+static var CHORUS_STEP: int = int(_B.chorus.step)
+static var CHORUS_MS: int = int(_B.chorus.ms)
+static var CHORUS_ATK_BP: int = int(_B.chorus.atk_bp)
 
 ## Runtime units. Contract keys: uid, hero_id, side, slot, max_hp, hp, shield, energy,
 ## alive, is_boss, statuses {name: remaining_ms}. Extra keys are internal.
@@ -100,6 +117,15 @@ var _ult_bonus_bp: int = 0
 var _spot: String = ""
 var _spot_t: int = -1_000_000_000
 var _mark: String = ""
+## The gun: who the player fires ("" = nobody), the trigger, the aimed enemy and whether the sight is
+## on its weak point. _energy_min: the least energy a hit gives its target (0 while a round lands).
+var _gun: String = ""
+var _gun_on: bool = false
+var _aim: String = ""
+var _aim_core: bool = false
+var _energy_min: int = ENERGY_HIT_MIN
+## Full Chorus runs until this battle time.
+var _chorus_t: int = -1
 var _events: Array = []
 var _damage: Dictionary = {}
 var _healing: Dictionary = {}
@@ -211,6 +237,59 @@ func mark() -> String:
 	return _mark if _mark != "" and bool(_by_uid[_mark].alive) else ""
 
 
+## Hands the player a living ally's weapon ("" lets go: she fights on by herself). Refused for the one
+## already held.
+func take_gun(uid: String) -> bool:
+	if winner != "" or uid == _gun:
+		return false
+	if uid != "":
+		if not _by_uid.has(uid):
+			return false
+		var u: Dictionary = _by_uid[uid]
+		if u.side != "ally" or not u.alive:
+			return false
+	_gun = uid
+	_gun_on = false
+	_aim = ""
+	_aim_core = false
+	return true
+
+
+func set_trigger(on: bool) -> void:
+	_gun_on = on and _gun != ""
+
+
+## What the sight is on: an enemy (or "" for nothing) and whether it is on the weak point.
+func set_aim(uid: String, core: bool = false) -> void:
+	_aim = uid if _by_uid.has(uid) and _by_uid[uid].side == "enemy" else ""
+	_aim_core = core and _aim != ""
+
+
+## The ally the player fires ("" when none, or dead).
+func gunner() -> String:
+	return _gun if _gun != "" and bool(_by_uid[_gun].alive) else ""
+
+
+static func weapon(role: String) -> Dictionary:
+	return WEAPONS.get(role, WEAPONS.striker)
+
+
+## True while the held ally is behind her cover (trigger off).
+func in_cover(uid: String) -> bool:
+	return uid != "" and uid == _gun and not _gun_on
+
+
+## Time left of Full Chorus (ms).
+func chorus_left() -> int:
+	return maxi(0, _chorus_t - t_ms)
+
+
+## True while an enemy is about to cast: weak point hits can break it.
+func can_break(uid: String) -> bool:
+	var u: Dictionary = _by_uid.get(uid, {})
+	return not u.is_empty() and u.side == "enemy" and u.alive and int(u.energy) >= BREAK_ENERGY
+
+
 ## True when this ally could cast its ultimate right now.
 func can_ultimate(uid: String) -> bool:
 	if winner != "" or not _by_uid.has(uid):
@@ -247,6 +326,7 @@ func outcome() -> Dictionary:
 ## Simulate to the end (Skip). Returns outcome().
 func run_to_end() -> Dictionary:
 	var guard := max_ms / TICK_MS + 5
+	take_gun("")
 	_rec = false
 	for u in _energy_dirty:
 		u._ed = false
@@ -309,6 +389,7 @@ func _add_unit(s: Dictionary, side: String, index: int) -> void:
 		"mods": {}, "dots": {}, "dot_src": {}, "exp": {}, "next_exp": NO_EXPIRY,
 		"pas": _collect_passives(hid, stars, awaken),
 		"ult": kit.ultimate,
+		"ammo": int(weapon(ident.role).rounds), "reload": 0, "wait": 0, "volley": 0, "brk": 0,
 		"_ed": false,
 	}
 	_timers.append(FIRST_ATTACK_BASE_MS + slot * FIRST_ATTACK_PER_SLOT_MS + rng.range_int(0, FIRST_ATTACK_RANDOM_MS))
@@ -478,6 +559,12 @@ func _tick_attacks() -> void:
 	for i in units.size():
 		var f: int = _aflags[i]
 		var timer: int = _timers[i]
+		if _gun != "" and f & (_F_STUN | _F_DEAD) == 0 and units[i].uid == _gun and not units[i].statuses.has("charm"):
+			_gun_tick(units[i])
+			if winner != "" or int(_alive_count.ally) <= 0 or int(_alive_count.enemy) <= 0:
+				_check_end()
+				return
+			continue
 		if f == 0:
 			timer -= TICK_MS
 		elif f & (_F_STUN | _F_DEAD):
@@ -509,10 +596,22 @@ func _basic_attack(u: Dictionary) -> void:
 		if _rec:
 			_emit({"type": "attack", "src": u.uid, "target": target.uid})
 		_strike(u, target)
+	_attack_heal(u)
+
+
+func _attack_heal(u: Dictionary) -> void:
+	var p: Dictionary = u.pas
 	if int(p.atk_heal) > 0 and u.alive:
 		var low := _lowest_ratio(_alive_of(u.side))
 		if not low.is_empty():
 			_heal(u, low, _atk(u) * int(p.atk_heal) / 10000 * (10000 + int(p.heal_bonus)) / 10000)
+
+
+## A basic attack's on-hit statuses, each on its own chance.
+func _on_hit(u: Dictionary, target: Dictionary) -> void:
+	for e in u.pas.on_hit:
+		if rng.chance_bp(int(e.chance_bp)):
+			_apply_status(u, target, str(e.status), int(e.duration_ms), int(e.get("value_bp", 0)), int(e.get("dot_mult_bp", 0)))
 
 
 ## One basic hit plus its on-hit effects (thorns, lifesteal, on-hit statuses).
@@ -520,14 +619,89 @@ func _strike(u: Dictionary, target: Dictionary) -> void:
 	var dealt := _hit(u, target, 10000, false, 0)
 	if dealt <= 0:
 		return
-	var on_hit: Array = u.pas.on_hit
-	if not on_hit.is_empty() and target.alive:
-		for e in on_hit:
-			if rng.chance_bp(int(e.chance_bp)):
-				_apply_status(u, target, str(e.status), int(e.duration_ms), int(e.get("value_bp", 0)), int(e.get("dot_mult_bp", 0)))
+	if target.alive:
+		_on_hit(u, target)
 	var thorns: int = int(target.pas.thorns)
 	if thorns > 0 and u.alive:
 		_apply_damage(target, u, maxi(1, dealt * thorns / 10000), false, false, false, false)
+
+
+## One tick of the weapon in the player's hands: reload, wait for the next round, or fire it.
+func _gun_tick(u: Dictionary) -> void:
+	var w := weapon(u.role)
+	if int(u.wait) > 0:
+		u.wait = int(u.wait) - TICK_MS
+	if int(u.reload) > 0:
+		u.reload = int(u.reload) - TICK_MS
+		if int(u.reload) <= 0:
+			u.reload = 0
+			u.ammo = int(w.rounds)
+			_emit({"type": "reload", "unit": u.uid, "ms": 0})
+		return
+	if int(u.ammo) <= 0 or (not _gun_on and int(u.ammo) < int(w.rounds)):
+		u.reload = int(w.reload_ms)
+		_emit({"type": "reload", "unit": u.uid, "ms": int(w.reload_ms)})
+		return
+	if _gun_on and int(u.wait) <= 0:
+		_fire_round(u, w)
+
+
+## A round: it costs ammo wherever the sight is; on an enemy it lands as its share of a basic attack,
+## and every full attack's worth of rounds brings what a basic attack brings (on-hit statuses, double
+## strike, the attack heal).
+func _fire_round(u: Dictionary, w: Dictionary) -> void:
+	var every: int = int(w.every_ms)
+	u.ammo = int(u.ammo) - 1
+	u.wait = every
+	var target: Dictionary = _by_uid.get(_aim, {})
+	if not target.is_empty() and not target.alive:
+		target = {}
+	var core: bool = _aim_core and not target.is_empty()
+	_emit({"type": "round", "src": u.uid, "target": "" if target.is_empty() else str(target.uid), "core": core, "ammo": u.ammo})
+	if target.is_empty():
+		return
+	var interval: int = _intervals[int(u.idx)]
+	var mult: int = GUN_POWER_BP * every / interval * (10000 + int(u.mods.get("spd_up", 0))) / 10000
+	if core:
+		mult = mult * (10000 + int(w.core_bp)) / 10000
+	_gain_energy(u, maxi(1, ENERGY_PER_ATTACK * every / interval))
+	_energy_min = 0
+	var dealt := _hit(u, target, mult, false, 0)
+	if int(w.splash_bp) > 0:
+		for f in _alive_of("enemy").duplicate():
+			if f.uid != target.uid:
+				_hit(u, f, mult * int(w.splash_bp) / 10000, false, 0)
+	_energy_min = ENERGY_HIT_MIN
+	var thorns: int = int(target.pas.thorns)
+	if thorns > 0 and u.alive and dealt > 0:
+		_apply_damage(target, u, maxi(1, dealt * thorns / 10000), false, false, false, false)
+	if core and target.alive and int(target.energy) >= BREAK_ENERGY:
+		target.brk = int(target.brk) + every
+		if int(target.brk) >= BREAK_MS:
+			_break(u, target)
+	u.volley = int(u.volley) + every
+	if int(u.volley) < interval:
+		return
+	u.volley = int(u.volley) - interval
+	if target.alive:
+		_on_hit(u, target)
+	var p: Dictionary = u.pas
+	if int(p.double) > 0 and u.alive and target.alive and rng.chance_bp(int(p.double)):
+		_emit({"type": "attack", "src": u.uid, "target": target.uid})
+		_strike(u, target)
+	_attack_heal(u)
+
+
+## An enemy's ultimate broken at its weak point: the energy is gone and it is stunned.
+func _break(u: Dictionary, target: Dictionary) -> void:
+	target.brk = 0
+	_full_energy.erase(target.uid)
+	target.energy = 0
+	if _rec and not target._ed:
+		target._ed = true
+		_energy_dirty.append(target)
+	_emit({"type": "break", "src": u.uid, "target": target.uid})
+	_apply_status(u, target, "stun", BREAK_STUN_MS, 0, 0)
 
 
 func _cast_ultimate(u: Dictionary, manual: bool) -> void:
@@ -543,6 +717,7 @@ func _cast_ultimate(u: Dictionary, manual: bool) -> void:
 	effects.append_array(ult.effects)
 	effects.append_array(u.pas.ult_bonus)
 	u.energy = 0
+	u.brk = 0
 	_full_energy.erase(u.uid)
 	if _rec and not u._ed:
 		u._ed = true
@@ -562,6 +737,9 @@ func _cast_ultimate(u: Dictionary, manual: bool) -> void:
 	if step > 0:
 		ev["encore"] = step
 	_emit(ev)
+	if manual and step >= CHORUS_STEP:
+		_chorus_t = t_ms + CHORUS_MS
+		_emit({"type": "chorus", "src": u.uid, "ms": CHORUS_MS})
 	for i in effects.size():
 		_apply_effect(u, effects[i], resolved[i])
 		if winner != "" or _all_dead(_enemy_side(u.side)):
@@ -772,10 +950,16 @@ func _resolve_targets(u: Dictionary, e: Dictionary, primary: Dictionary) -> Arra
 
 func _atk(u: Dictionary) -> int:
 	var m: Dictionary = u.mods
-	var bp: int = 10000 + int(m.get("atk_up", 0)) - int(m.get("atk_down", 0))
-	if u.uid == _spot:
-		bp += SPOT_ATK_BP
+	var bp: int = 10000 + int(m.get("atk_up", 0)) - int(m.get("atk_down", 0)) + _hand_bp(u)
 	return maxi(1, int(u.atk) * maxi(bp, ATK_FLOOR_BP) / 10000)
+
+
+## ATK the player's hands add (bp): the spotlight's to the lit ally, Full Chorus's to every ally.
+func _hand_bp(u: Dictionary) -> int:
+	var bp: int = SPOT_ATK_BP if u.uid == _spot else 0
+	if t_ms < _chorus_t and u.side == "ally":
+		bp += CHORUS_ATK_BP
+	return bp
 
 
 func _def(u: Dictionary) -> int:
@@ -790,9 +974,9 @@ func _hit(src: Dictionary, dst: Dictionary, mult_bp: int, from_ult: bool, low_hp
 		return 0
 	var atk: int = src.atk
 	var sm: Dictionary = src.mods
-	if not sm.is_empty() or src.uid == _spot:
-		# Inline _atk (the hot path): mods and the spotlight.
-		var abp: int = 10000 + int(sm.get("atk_up", 0)) - int(sm.get("atk_down", 0)) + (SPOT_ATK_BP if src.uid == _spot else 0)
+	if not sm.is_empty() or src.uid == _spot or t_ms < _chorus_t:
+		# Inline _atk (the hot path): mods, the spotlight and Full Chorus.
+		var abp: int = 10000 + int(sm.get("atk_up", 0)) - int(sm.get("atk_down", 0)) + _hand_bp(src)
 		atk = maxi(1, atk * maxi(abp, ATK_FLOOR_BP) / 10000)
 	var def: int = dst.def
 	var dm: Dictionary = dst.mods
@@ -815,6 +999,8 @@ func _hit(src: Dictionary, dst: Dictionary, mult_bp: int, from_ult: bool, low_hp
 	var dr: int = dst.pas.dr
 	if dr > 0:
 		dmg = dmg * (10000 - dr) / 10000
+	if _gun != "" and dst.uid == _gun and not _gun_on:
+		dmg = dmg * (10000 - COVER_BP) / 10000
 	if dmg < 1:
 		dmg = 1
 	_apply_damage(src, dst, dmg, crit, adv, from_ult, false)
@@ -843,7 +1029,7 @@ func _apply_damage(src: Dictionary, dst: Dictionary, dmg: int, crit: bool, adv: 
 		return
 	var before: int = dst.energy
 	if before < ENERGY_MAX:
-		var e: int = mini(ENERGY_MAX, before + clampi(dmg * ENERGY_PER_FULL_HP / int(dst.max_hp), ENERGY_HIT_MIN, ENERGY_HIT_MAX))
+		var e: int = mini(ENERGY_MAX, before + clampi(dmg * ENERGY_PER_FULL_HP / int(dst.max_hp), _energy_min, ENERGY_HIT_MAX))
 		dst.energy = e
 		if e >= ENERGY_MAX:
 			_full_energy.append(dst.uid)
