@@ -4,6 +4,10 @@ HaloRig is our Spine/Live2D replacement: engine-neutral JSON + PNG data, a Godot
 (`src/art/rig/`), Python/GDScript build tools (`tools/art_*`), and shared animations. A Unity
 port reads the same files (section 10).
 
+**The battle uses neither kind for the player's squad** (2026-12-28): one shared shader rig, read off each
+picture in seconds, shows everybody from behind (`combat-v2.md`, "The fast rig"). The layered (format 2)
+looks are switched off (`HeroArt.layered_looks`).
+
 There are two rig kinds. Both share bones, animations, mixing, springs, events and the tint
 shader; they differ only in how pixels follow the bones.
 

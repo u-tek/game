@@ -1,5 +1,7 @@
 # Combat v1: scope (draft for the owner, 2026-10-20)
 
+**The front view below was replaced on 2026-12-28 by the squad from behind: `combat-v2.md`.**
+
 ## The war version (pitched 2026-10-22; building since the same day: "yeah see what you can come up with")
 
 **Built so far (2026-10-22):**

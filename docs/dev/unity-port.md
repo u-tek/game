@@ -450,6 +450,33 @@ all foes if the back row is empty; **caster**: `rng.Pick(foes)`; **others**: the
 
 `LowestRatio(list)`: the first unit with the smallest `hp * 10000 / max(1, max_hp)`.
 
+### 7.3b The gun and Full Chorus (2026-12-28, `gunner`, `chorus` in battle.json)
+
+Player inputs only: with none of them nothing below runs and no random number is drawn, so auto battles and
+the older fixtures are unchanged. State: `gun` (uid or ""), `gun_on`, `aim`, `aim_core`, `chorus_t = -1`; per
+unit `ammo` (full), `reload`, `wait`, `volley`, `brk` (0).
+
+- **take_gun(uid)**: refused when the battle is over, for the uid already held, or for anything but a
+  living ally ("" lets go). Clears `gun_on` and the aim. **set_trigger(on)** needs a gun.
+  **set_aim(uid, core)** keeps enemies only.
+- In the attack phase the held unit, unless stunned, dead or charmed, runs **GunTick** in her turn instead of
+  her timer: `wait -= 100` if > 0. If reloading: `reload -= 100`; at 0 the magazine is full, emit `reload
+  {unit, ms: 0}`; return. If `ammo <= 0`, or the trigger is off and the magazine is not full: `reload =
+  reload_ms`, emit `reload {unit, ms}`, return. If the trigger is on and `wait <= 0`: FireRound.
+- **FireRound**: `ammo -= 1`, `wait = every_ms`; emit `round {src, target, core, ammo}` (target "" when the
+  sight is on nobody alive: the round is wasted). `mult = power_bp * every_ms / interval * (10000 + spd_up) /
+  10000`; on the weak point `mult = mult * (10000 + core_bp) / 10000`. Energy `max(1, per_attack * every_ms /
+  interval)`. One hit at `mult`; with `splash_bp` every other living enemy takes a hit at `mult * splash_bp /
+  10000`; these hits give no `hit_min` energy. Thorns as for a basic hit.
+- **Break**: a weak point hit on a living target with `energy >= break_energy` adds `every_ms` to its `brk`;
+  at `break_ms`: `brk = 0`, energy 0, emit `break {src, target}`, ApplyStatus(stun, break_stun_ms).
+- `volley += every_ms`; at `interval` or more it drops by `interval` and brings what one basic attack
+  brings: on-hit statuses, the double strike, the attack heal.
+- **Cover**: while a unit is held and the trigger is off, hits on it are multiplied by `(10000 - cover_bp) / 10000`.
+- **Full Chorus**: a hand-fired ultimate at chain step >= `chorus.step` sets `chorus_t = t + chorus.ms` and
+  emits `chorus {src, ms}` before its effects; while `t < chorus_t` allies' Atk() gains `chorus.atk_bp`.
+- `next_attack(uid)` only reads a timer (the view's wind-ups).
+
 ### 7.4 Ultimate phase
 
 1. Take the manual queue (and clear it). For each uid in request order: if alive, energy >=

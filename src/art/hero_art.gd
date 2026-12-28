@@ -67,10 +67,15 @@ static func has_adult_art(hero_id: String, skin_id: String = "") -> bool:
 
 
 static var _live := {}
+## The layered rigs (skins/live/, seven heroines) are switched off: the owner found them bad (2026-11-08),
+## so every heroine shows her own painting on the light rig. true brings them back; nothing was deleted.
+static var layered_looks := false
 
 
 ## True if the heroine's base look is her layered rig (skins/live/).
 static func is_live(hero_id: String) -> bool:
+	if not layered_looks:
+		return false
 	if not _live.has(hero_id):
 		_live[hero_id] = RigData.exists(hero_id, LIVE)
 	return bool(_live[hero_id])

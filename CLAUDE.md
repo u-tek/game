@@ -73,6 +73,10 @@ that the owner sideloads. The repo `u-tek/game` is public. The only code branch 
   2 Korean-gacha anime look, and heroes read as adults of about twenty in the normal art (owner, 2026-10-22: "around 20 than 30"; `age_natural`) and mid-twenties in the nude set (`age_natural_adult`): never prompt `mature female` or
   30s ages (owner, 2026-10-20). The first 15 heroes' art in `assets/` today still comes from the old art farm
   (Animagine XL 4.0 on GitHub Actions CPU runners, `docs/dev/art-farm.md`) and is being replaced.
+- **Battle (2026-12-28):** the squad is seen from behind and one gun is fired by hand (hold, drag, let go for
+  cover), `docs/dev/combat-v2.md`. The guns float beside them; auto must stay exactly as strong as it was.
+  The squad uses one shared shader rig read off each picture (`tools/art_back_rig.py`); the layered rigs are
+  switched off (`HeroArt.layered_looks`): the owner found them bad. No genre leader's terms in the game.
 - **Animation:** HaloRig, our own replacement for Spine: a warp rig on the painted PNG with eye
   and mouth variants (`docs/dev/halorig.md`).
 - **MOSS render settings (main, 2026-10-20):** family `moss` in `data/art_prompts.json`: the OpenMOSS
@@ -262,12 +266,12 @@ Ask the owner for approval (plan mode or a permission rule they add) instead.
 ## Commands (Linux)
 
 ```bash
-tools/check                 # import + 178 unit tests + headless boot (~20 s); must be green
+tools/check                 # import + 210 unit tests + headless boot (~40 s); must be green
 tools/check e2e             # plus 3 screen end-to-end scripts and the touch-scroll audit (~2 min)
 tools/gd --headless --path . -s tests/run_tests.gd -- test_playthrough   # one test file
-python3 -B tests/port_check/check_port.py        # independent Python rules check (106 checks)
+python3 -B tests/port_check/check_port.py        # independent Python rules check (111 checks)
 python3 tools/artgen/test_artgen.py              # art farm offline tests (81)
-python3 tools/comfy/test_pipeline.py             # ComfyUI pipeline tests (56, all pass)
+python3 tools/comfy/test_pipeline.py             # ComfyUI pipeline tests (78, all pass)
 # On the owner's PC (Git Bash): export GODOT=<console exe> first; use python, not python3. Art:
 python tools/comfy/roster.py candidates --count 3 --seed-offset N [--size 896x1152]   # a round
 python tools/comfy/run_hero.py <id> --skin <skin id> --count 3 --size 896x1152      # skin candidates
@@ -275,6 +279,9 @@ python tools/comfy/finalize.py <id> <seed>          # (MOSS: hires 1.5x) + face 
 # every tools/comfy command renders with the pin's main model (MOSS); add --fallback for Amanatsu
 python tools/comfy/splash.py plates | card <name> --plate <png> --heroes id:png[,...]   # splash cards
 python tools/art_quick_rig.py <id>@<art> --face x,y,w,h   # quick skin rig (docs/dev/skins.md, Quick install)
+python tools/art_back_rig.py                     # the battle's shared rig: every look's landmarks (~10 s)
+python tools/comfy/back.py render|install        # painted back views for the battle (docs/dev/combat-v2.md; ask first)
+tools/gd --headless --path . -s tests/tools/hand_bot.gd -- seeds=8   # what playing by hand is worth
 python tools/art_lossy.py                        # new hero art imports lossy (then import again)
 tools/art_warp --check                           # validate every built hero rig (the first 15)
 tools/gd --headless --path . -s tools/art_selftest.gd   # every rig x every animation
@@ -290,7 +297,7 @@ godot --path . -- --rich                         # play with every hero and lots
 |---|---|
 | `src/core/` | Rules and state: `game_model.gd`, `battle_sim.gd`, `rng.gd`, rule classes; `game.gd` is the `Game` autoload |
 | `src/data/`, `data/*.json` | Content and tuning loaders; `data/art_prompts.json` is the prompt bible |
-| `src/ui/` | `UI` autoload, `Kit` widgets, theme, `screens/`, `battle/` (battle view, backdrops, lobby lines) |
+| `src/ui/` | `UI` autoload, `Kit` widgets, theme, `screens/`, `battle/` (`gunline.gd` the hand-fired gun, battle view, backdrops, lobby lines) |
 | `src/art/` | `HeroArt` API and the HaloRig runtime (`rig/`) |
 | `assets/art/heroes/<id>/` | Painted hero art, variants, rig source `<id>.warp_src.json` and built rig |
 | `tests/` | Unit tests, fixture checks, e2e scripts, balance tools, `port_check/` |

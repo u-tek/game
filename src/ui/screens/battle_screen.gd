@@ -178,6 +178,9 @@ var _shown_secs := -1
 func setup(params: Dictionary) -> void:
 	UI.set_chrome(false, false)
 	if str(params.get("mode", "")) == "champion":
+		# Screenshots (debug, throwaway save): swear to Heaven first, so the Champion is there.
+		if _debug_params_ok() and str(Game.war().get("side", "")) == "":
+			Game.war_choose_side("heaven")
 		_mode = "champion"
 		_setup = Game.war_champion_setup()
 		var ch: Dictionary = (Game.war() as Dictionary).get("champion", {})
@@ -303,6 +306,17 @@ func setup(params: Dictionary) -> void:
 				if str(_views[uid].get("side")) != "ally":
 					_stamp_executed(_views[uid])
 					return)
+	# break_demo / chorus_demo = true: BREAK on the first foe, Full Chorus (display only).
+	for demo: String in ["break_demo", "chorus_demo"]:
+		if _debug_params_ok() and bool(params.get(demo, false)):
+			get_tree().create_timer(INTRO_TIME + 1.6).timeout.connect(func() -> void:
+				if demo == "chorus_demo":
+					_on_chorus({"ms": 8000})
+					return
+				for uid: String in _views:
+					if str(_views[uid].get("side")) != "ally":
+						_on_break({"target": uid, "src": _line.get("lead")})
+						return)
 	if _debug_params_ok() and bool(params.get("encore_demo", false)):
 		get_tree().create_timer(INTRO_TIME + 0.3).timeout.connect(func() -> void:
 			var ids: Array[String] = []
@@ -726,6 +740,7 @@ func _build_hud() -> void:
 	nm.clip_text = true
 	nm.position = Vector2(nx, y0 + 33)
 	nm.size = Vector2(maxf(312.0 - nx, 40.0), 32)
+	nm.visible = nx < 250.0  # no room after "CHAMP": the boss strip names her
 	_hud.add_child(nm)
 	var n_foes := 0
 	for u: Dictionary in _sim.units:
@@ -1434,10 +1449,14 @@ func _on_chorus(ev: Dictionary) -> void:
 func _slam(word: String, at: Vector2, px: int) -> void:
 	var box := Control.new()
 	box.mouse_filter = MOUSE_FILTER_IGNORE
+	# A long word (FULL CHORUS) is set smaller, so it lands whole.
+	var half := Kit.font("compressed").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * 0.5 + 14.0
+	var fit := minf(1.0, (_width() * 0.5 - 16.0) / half)
+	px = int(px * fit)
+	half *= fit
 	var sz := Vector2(_width(), px * 1.3)
 	box.size = sz
 	box.pivot_offset = sz * 0.5
-	var half := Kit.font("compressed").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * 0.5 + 14.0
 	box.position = Vector2(clampf(at.x, half, maxf(_width() - half, half)), at.y) - sz * 0.5
 	box.rotation = -0.05
 	for plate: Array in [[BP.INK, Vector2(6, 5)], [BP.SIG, Vector2.ZERO]]:
@@ -2252,6 +2271,8 @@ func _update_hud() -> void:
 			_line.call("set_chorus", false)
 		var on := _phase == "fight" and _hold <= 0.0 and (left > 0.0 or gold > 0.0)
 		_encore_tag.visible = on
+		if _tap_hint and is_instance_valid(_tap_hint):
+			_tap_hint.visible = not on
 		if on and gold > 0.0:
 			_encore_label.text = "FULL CHORUS  ·  %.1f S  ·  TEAM ATK +%d%%" % [gold, BattleSim.CHORUS_ATK_BP / 100]
 		elif on:

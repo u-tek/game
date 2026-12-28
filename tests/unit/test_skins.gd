@@ -153,9 +153,12 @@ func test_installed_skin_art_loads(t: TestCtx) -> void:
 	t.ok(built > 0, "some skin art is installed (assets/art/heroes/<id>/skins/)")
 
 
-## A heroine's layered rig (skins/live/) is her base look; a skin and 18+ mode still take over.
+## A heroine's layered rig (skins/live/) is her base look where the layered looks are switched on (they are
+## off: HeroArt.layered_looks); a skin and 18+ mode still take over.
 func test_the_live_look_is_her_base(t: TestCtx) -> void:
 	HeroArt.nudity = false
+	t.eq(HeroArt.art_key("seraphiel"), "seraphiel@", "switched off: her own painting")
+	HeroArt.layered_looks = true
 	t.ok(HeroArt.is_live("seraphiel"), "Seraphiel's layered rig is built")
 	t.eq(HeroArt.art_key("seraphiel"), "seraphiel@" + HeroArt.LIVE, "her base look is the layered rig")
 	var rd := RigData.load_rig("seraphiel", HeroArt.LIVE)
@@ -169,11 +172,13 @@ func test_the_live_look_is_her_base(t: TestCtx) -> void:
 	t.ok(HeroArt.art_key("seraphiel") != "seraphiel@" + HeroArt.LIVE, "18+ mode shows her nude look, not the rig")
 	HeroArt.nudity = false
 	t.ok(not HeroArt.is_live("_silhouette"), "the fallback has no live look")
+	HeroArt.layered_looks = false
 
 
 ## Every built layered rig loads as a format 2 rig with eye and mouth frames, her own display pose, touch
 ## reaction and attack, and a few seconds of updates (idle, an action) run on it.
 func test_every_live_rig_plays(t: TestCtx) -> void:
+	HeroArt.layered_looks = true
 	var n := 0
 	for hv: Variant in GameData.heroes().get("heroes", []):
 		var id := str((hv as Dictionary).get("id", ""))
@@ -200,6 +205,7 @@ func test_every_live_rig_plays(t: TestCtx) -> void:
 			rig.call("_process", 1.0 / 30.0)
 		sp.free()
 	t.ok(n >= 3, "the starters and Seraphiel are live (%d)" % n)
+	HeroArt.layered_looks = false
 
 
 func test_nudity_mode_drops_skins(t: TestCtx) -> void:

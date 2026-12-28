@@ -1,6 +1,6 @@
 # Status and handoff
 
-**Status as of 2026-11-08, 23:40 UTC (09:40 on 2026-11-09 on the owner's PC clock, UTC+10).** This is the living
+**Status as of 2026-12-28 (a cloud session).** This is the living
 status file: update it at the end of every work block. Rules and conventions are in `CLAUDE.md`;
 this file says where things stand. Older logs are under "History" at the bottom. **The ranked work
 list is `docs/dev/backlog.md`** (the autopilot block keeps it current).
@@ -28,12 +28,26 @@ list is `docs/dev/backlog.md`** (the autopilot block keeps it current).
 
 ## Where things stand
 
+- **The fighting overhaul (2026-12-28, cloud session; branch `claude/charming-faraday-zxmwi2` until the
+  owner says to merge).** The owner: "i want the final fighting overhaul we were talking about. lets revisit
+  the rigging, find a way to make it faster, and make the fighting like NIKKE". Everything is in
+  `docs/dev/combat-v2.md`: the squad seen from behind, one gun fired by hand (hold, drag, let go for
+  cover), BREAK on weak points, Full Chorus, floating Halo / Horn / Fallen guns, and one shared rig that is
+  read off all 200 looks in about 10 s. Auto battles are bit for bit unchanged; a hand never needs a higher
+  level than auto.
+  - **Claude's calls, not yet confirmed by the owner:** nobody holds a gun (they float), the names BREAK and
+    Full Chorus, hands worth up to about 17% of the levels, and the layered rigs switched off
+    (`HeroArt.layered_looks = true` brings them back).
+  - **Waiting on the owner:** the painted back views (`tools/comfy/back.py`, about 80 min of their GPU for
+    all 40; only dry-run so far; do two or three first). Until then the shader draws the back of their hair
+    over the front painting. Then the merge into `claude/game-planning` and an iPhone build.
+  - **Not tried:** a real iPhone (the feel of the drag, the frame rate).
 - **Layered rigs on hold (2026-11-08 23:40 UTC, PC chat).** The owner: "the rigs and inpainting suck. i
   fear that a lot of time was spent on those". Nadira and Argentiel are stopped: don't resume them
   (Nadira's partial rig and scripts are uncommitted on the PC; her repaints never ran). A look at
   Drezza's rig agrees with the owner: the repaints are flat blocks and smears, her body stays frozen
   while an arm swings as a flat piece, and the coat breaks into scraps. Proposed to the owner, no
-  answer yet: turn the layered look off (`HeroArt.is_live`; the original paintings are untouched),
+  answer yet (switched off on 2026-12-28, see above): turn the layered look off (`HeroArt.is_live`; the original paintings are untouched),
   finish the 98 approved v20 picks, and test image-to-video on one heroine, with the owner's verdict
   on that one clip before any second heroine.
 - **Heroines that move, for real (2026-11-04 02:30 UTC on, PC chat; the owner: "continue. do
